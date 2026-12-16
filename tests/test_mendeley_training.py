@@ -7,11 +7,12 @@ import pandas as pd
 import pytest
 from sklearn.model_selection import GroupKFold
 
-from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS
+from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, add_processing_type_column
 from steelselect.ml.prediction import load_mendeley_models, predict_mendeley_strength
 from steelselect.ml.training import (
     MeanPerClusterBaseline,
     composition_groups,
+    evaluate_mendeley_feature_sets,
     evaluate_mendeley_strength_models,
     save_mendeley_models,
     summarize_fold_metrics,
@@ -83,6 +84,25 @@ def test_mendeley_composition_groups_keep_identical_compositions_out_of_opposite
     gkf = GroupKFold(n_splits=5)
     for train_idx, test_idx in gkf.split(data, data["yield_strength_mpa"], groups=groups):
         assert set(groups[train_idx]).isdisjoint(groups[test_idx])
+
+
+def test_evaluate_mendeley_feature_sets_uses_the_same_folds_for_every_feature_set() -> None:
+    data = _synthetic_mendeley_data()
+    processing_texts = ["Annealed", "Normalized", "Oil Quenched, Temper", "Carburized, Temper"]
+    data["processing_condition"] = [processing_texts[i % len(processing_texts)] for i in range(len(data))]
+    data = add_processing_type_column(data)
+
+    results = evaluate_mendeley_feature_sets(data, target_column="yield_strength_mpa", n_splits=5)
+
+    feature_set_names = {r.model_name for r in results}
+    assert feature_set_names == {"composition_only", "composition_cluster", "composition_processing_type"}
+    assert len(results) == 5 * len(feature_set_names)
+
+    n_test_by_fold = {}
+    for result in results:
+        n_test_by_fold.setdefault(result.fold, set()).add(result.n_test)
+    for n_test_values in n_test_by_fold.values():
+        assert len(n_test_values) == 1  # same test-set size across feature sets for a given fold
 
 
 def test_train_save_load_and_predict_round_trip(tmp_path: Path) -> None:

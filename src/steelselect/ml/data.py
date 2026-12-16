@@ -36,12 +36,26 @@ MENDELEY_ALLOY_ELEMENT_COLUMNS = ["Cr", "Ni", "Mo", "V", "Nb", "Ti", "Co", "B", 
 
 # AISI/SAE-style thresholds: carbon steel has no significant alloying
 # addition and Mn/Si within ordinary ranges; low-alloy steel has up to ~5%
-# total alloying content and stays below the stainless Cr threshold.
+# total alloying content, which already keeps Cr (one of the summed
+# elements) well under the ~10.5% stainless threshold without a separate
+# Cr check.
 PLAIN_CARBON_MAX_ALLOY_ELEMENT_PERCENT = 0.10
 PLAIN_CARBON_MAX_MN_PERCENT = 1.65
 PLAIN_CARBON_MAX_SI_PERCENT = 0.60
-LOW_ALLOY_MAX_CR_PERCENT = 10.5
 LOW_ALLOY_MAX_ALLOY_SUM_PERCENT = 5.0
+
+# Coarse processing type parsed from the free-text `processing_condition`
+# column using keyword rules only -- never property values -- so the
+# category is derivable for a brand-new, unmeasured composition.
+PROCESSING_TYPE_COLUMN = "processing_type"
+PROCESSING_TYPE_CATEGORIES = [
+    "annealed",
+    "normalized",
+    "hot_rolled",
+    "quenched_and_tempered",
+    "carburized",
+    "other",
+]
 
 
 def load_composition_data(path: Path) -> pd.DataFrame:
@@ -80,10 +94,12 @@ def filter_plain_carbon_or_low_alloy(data: pd.DataFrame) -> pd.DataFrame:
 
     A row is plain-carbon when every classic alloying element is below
     `PLAIN_CARBON_MAX_ALLOY_ELEMENT_PERCENT` and Mn/Si are within ordinary
-    carbon-steel limits. A row is low-alloy when it is not plain-carbon, Cr
-    stays below the stainless threshold, and the alloying elements sum to no
-    more than `LOW_ALLOY_MAX_ALLOY_SUM_PERCENT`. Rows meeting neither rule
-    (e.g. stainless, maraging, or other high-alloy grades) are excluded.
+    carbon-steel limits. A row is low-alloy when it is not plain-carbon and
+    its alloying elements sum to no more than `LOW_ALLOY_MAX_ALLOY_SUM_PERCENT`
+    -- since Cr is one of the (non-negative) summed elements, this already
+    keeps Cr far below the ~10.5% stainless threshold, so no separate Cr
+    check is needed. Rows meeting neither rule (e.g. stainless, maraging, or
+    other high-alloy grades) are excluded.
     """
     alloy = data[MENDELEY_ALLOY_ELEMENT_COLUMNS]
     is_plain_carbon = (
@@ -91,9 +107,35 @@ def filter_plain_carbon_or_low_alloy(data: pd.DataFrame) -> pd.DataFrame:
         & (data["Mn"] <= PLAIN_CARBON_MAX_MN_PERCENT)
         & (data["Si"] <= PLAIN_CARBON_MAX_SI_PERCENT)
     )
-    is_low_alloy = (
-        ~is_plain_carbon
-        & (data["Cr"] < LOW_ALLOY_MAX_CR_PERCENT)
-        & (alloy.sum(axis=1) <= LOW_ALLOY_MAX_ALLOY_SUM_PERCENT)
-    )
+    is_low_alloy = ~is_plain_carbon & (alloy.sum(axis=1) <= LOW_ALLOY_MAX_ALLOY_SUM_PERCENT)
     return data[is_plain_carbon | is_low_alloy].reset_index(drop=True)
+
+
+def parse_processing_type(processing_condition: str) -> str:
+    """Classify a free-text processing condition into a coarse type by keyword only.
+
+    Uses simple substring rules on the text alone -- never property values --
+    so the category is derivable for a brand-new, unmeasured composition.
+    Checked in priority order because a single description can mention more
+    than one keyword (e.g. a carburized-and-tempered case-hardening route);
+    the earliest matching rule wins.
+    """
+    text = str(processing_condition).lower()
+    if "carburiz" in text:
+        return "carburized"
+    if "quench" in text and "temper" in text:
+        return "quenched_and_tempered"
+    if "normalized" in text:
+        return "normalized"
+    if "anneal" in text:
+        return "annealed"
+    if "hot rolled" in text:
+        return "hot_rolled"
+    return "other"
+
+
+def add_processing_type_column(data: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of `data` with a `processing_type` column parsed from `processing_condition`."""
+    result = data.copy()
+    result[PROCESSING_TYPE_COLUMN] = result["processing_condition"].map(parse_processing_type)
+    return result

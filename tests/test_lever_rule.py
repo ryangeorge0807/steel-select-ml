@@ -20,6 +20,20 @@ def test_eutectoid_composition_matches_textbook_pearlite_cementite_fraction() ->
     assert fractions["cementite"] == pytest.approx(0.111, abs=1e-2)
 
 
+@pytest.mark.parametrize("carbon", [0.2, 0.76, 1.0])
+def test_lever_rule_matches_hand_calculated_cementite_fraction_below_eutectoid(carbon: float) -> None:
+    # Hand calculation: below the eutectoid temperature, every composition is
+    # a ferrite (0.022% C) / cementite (6.67% C) mixture, so
+    # cementite_fraction = (C - 0.022) / (6.67 - 0.022).
+    expected_cementite = (carbon - 0.022) / (6.67 - 0.022)
+
+    fractions = calculate_phase_fractions(carbon_content_mass_percent=carbon, temperature_celsius=25.0)
+
+    assert fractions["cementite"] == pytest.approx(expected_cementite, abs=1e-6)
+    assert fractions["ferrite"] == pytest.approx(1.0 - expected_cementite, abs=1e-6)
+    assert fractions["austenite"] == 0.0
+
+
 def test_hypereutectoid_steel_below_eutectoid_temperature_gives_ferrite_and_cementite() -> None:
     fractions = calculate_phase_fractions(carbon_content_mass_percent=1.1, temperature_celsius=25.0)
 

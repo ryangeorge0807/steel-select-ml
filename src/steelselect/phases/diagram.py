@@ -56,18 +56,26 @@ def plot_fe_c_diagram(
     ax.text(1.8, 900, "γ + Fe3C", ha="center")
     ax.text(0.25, 600, "α + Fe3C (pearlite + ferrite)", ha="center", fontsize=8)
 
+    carbon_axis_limit = MAX_MODEL_CARBON_PERCENT
+    if carbon_content_mass_percent is not None and carbon_content_mass_percent > MAX_MODEL_CARBON_PERCENT:
+        # Grow the axis rather than silently clipping the marker off-chart.
+        carbon_axis_limit = carbon_content_mass_percent * 1.05
+
     if carbon_content_mass_percent is not None:
         mark_temperature = temperature_celsius if temperature_celsius is not None else 25.0
+        label = f"Alloy (C={carbon_content_mass_percent:.2f}%)"
+        if carbon_content_mass_percent > MAX_MODEL_CARBON_PERCENT:
+            label += " (beyond modeled range)"
         ax.axvline(carbon_content_mass_percent, color="tab:red", linestyle="--", linewidth=1)
         ax.plot(carbon_content_mass_percent, mark_temperature, marker="*", color="tab:red", markersize=14)
         ax.annotate(
-            f"Alloy (C={carbon_content_mass_percent:.2f}%)",
+            label,
             xy=(carbon_content_mass_percent, mark_temperature),
             xytext=(carbon_content_mass_percent + 0.05, mark_temperature + 60),
             color="tab:red",
         )
 
-    ax.set_xlim(0, MAX_MODEL_CARBON_PERCENT)
+    ax.set_xlim(0, carbon_axis_limit)
     ax.set_ylim(0, ACM_EUTECTIC_TEMPERATURE_C + 50)
     ax.set_xlabel("Carbon content (wt% C)")
     ax.set_ylabel("Temperature (°C)")

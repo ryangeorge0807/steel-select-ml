@@ -21,3 +21,11 @@ def test_plot_fe_c_diagram_marks_the_given_carbon_point() -> None:
 
     annotations = [text.get_text() for text in ax.texts]
     assert any("Alloy" in text and "0.40" in text for text in annotations)
+
+
+def test_plot_fe_c_diagram_keeps_an_out_of_range_carbon_point_visible_and_flagged() -> None:
+    ax = plot_fe_c_diagram(carbon_content_mass_percent=3.0, temperature_celsius=25.0)
+
+    assert ax.get_xlim()[1] >= 3.0
+    annotations = [text.get_text() for text in ax.texts]
+    assert any("beyond modeled range" in text for text in annotations)

@@ -40,7 +40,10 @@ def _raw_mendeley_frame() -> pd.DataFrame:
             "Yield strength (MPa)": [450, 300],
             "Ductility (%)": [20, 40],
             "Unnamed: 28": [None, None],
-            "Cluster Number": [1, 2],
+            # Deliberately different from "Cluster Number (0 to 11)" above so
+            # a test can prove the correct column is kept and this duplicate
+            # is dropped, rather than passing even if the wrong one were used.
+            "Cluster Number": [9, 9],
             "Cluster label": ["Normalized", "Annealed"],
         }
     )
@@ -59,6 +62,7 @@ def test_load_mendeley_steel_database_renames_and_drops_spacer_columns(tmp_path:
     assert list(data["tensile_strength_mpa"]) == [700, 600]
     assert "Fe" in data.columns
     assert not any(str(c).startswith("Unnamed") for c in data.columns)
+    assert "Cluster Number" not in data.columns
 
 
 def test_filter_plain_carbon_or_low_alloy_keeps_carbon_and_low_alloy_excludes_stainless() -> None:

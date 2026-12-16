@@ -16,7 +16,12 @@ from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 
-from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, filter_nims_source
+from steelselect.ml.data import (
+    MENDELEY_COMPOSITION_COLUMNS,
+    PROCESSING_TYPE_CATEGORIES,
+    PROCESSING_TYPE_COLUMN,
+    filter_nims_source,
+)
 
 NIMS_FEATURE_COLUMNS = ["C", "Mn", "Si", "Cr", "Ni", "Mo", "Cu"]
 NIMS_TARGET_COLUMN = "tensile_strength"
@@ -215,6 +220,84 @@ def evaluate_mendeley_strength_models(
                 )
             )
 
+    return results
+
+
+# --- Feature-set comparison: composition alone vs. +cluster vs. +processing type ---
+
+MENDELEY_FEATURE_SET_CONFIGS: dict[str, dict] = {
+    "composition_only": {
+        "columns": MENDELEY_COMPOSITION_COLUMNS,
+        "categorical_column": None,
+        "categories": None,
+    },
+    "composition_cluster": {
+        "columns": MENDELEY_COMPOSITION_COLUMNS + [MENDELEY_CLUSTER_COLUMN],
+        "categorical_column": MENDELEY_CLUSTER_COLUMN,
+        "categories": MENDELEY_CLUSTER_CATEGORIES,
+    },
+    "composition_processing_type": {
+        "columns": MENDELEY_COMPOSITION_COLUMNS + [PROCESSING_TYPE_COLUMN],
+        "categorical_column": PROCESSING_TYPE_COLUMN,
+        "categories": PROCESSING_TYPE_CATEGORIES,
+    },
+}
+
+
+def _build_feature_set_pipeline(categorical_column: str | None, categories: list | None) -> Pipeline:
+    """Build an untuned random forest pipeline over composition plus an optional categorical column."""
+    transformers = [("composition", "passthrough", MENDELEY_COMPOSITION_COLUMNS)]
+    if categorical_column is not None:
+        transformers.append(
+            (
+                "categorical",
+                OneHotEncoder(categories=[categories], handle_unknown="ignore"),
+                [categorical_column],
+            )
+        )
+    preprocessor = ColumnTransformer(transformers=transformers)
+    return Pipeline([("preprocess", preprocessor), ("model", RandomForestRegressor(random_state=0))])
+
+
+def evaluate_mendeley_feature_sets(
+    data: pd.DataFrame,
+    target_column: str,
+    n_splits: int = N_GROUP_KFOLD_SPLITS,
+) -> list[FoldMetrics]:
+    """Compare composition-only, +cluster, and +processing-type feature sets.
+
+    `data` must already have a `processing_type` column (see
+    `steelselect.ml.data.add_processing_type_column`). The same GroupKFold
+    fold assignment (grouped by identical composition) is reused for every
+    feature set, so the comparison isolates the effect of the added
+    categorical feature rather than differences in which rows land in which
+    fold. No hyperparameter tuning is performed.
+    """
+    y = data[target_column].to_numpy()
+    groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
+    folds = list(GroupKFold(n_splits=n_splits).split(data, y, groups=groups))
+
+    results: list[FoldMetrics] = []
+    for feature_set_name, config in MENDELEY_FEATURE_SET_CONFIGS.items():
+        X = data[config["columns"]]
+        for fold, (train_idx, test_idx) in enumerate(folds):
+            X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+            y_train, y_test = y[train_idx], y[test_idx]
+
+            model = _build_feature_set_pipeline(config["categorical_column"], config["categories"])
+            model.fit(X_train, y_train)
+            prediction = model.predict(X_test)
+
+            results.append(
+                FoldMetrics(
+                    fold=fold,
+                    model_name=feature_set_name,
+                    n_test=len(test_idx),
+                    mae=mean_absolute_error(y_test, prediction),
+                    rmse=mean_squared_error(y_test, prediction) ** 0.5,
+                    r2=r2_score(y_test, prediction),
+                )
+            )
     return results
 
 

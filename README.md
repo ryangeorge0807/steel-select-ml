@@ -84,8 +84,9 @@ Developer names are intentionally not assigned in this skeleton.
 - `models/` holds the saved Mendeley joblib pipelines produced by
   `scripts/train_mendeley_models.py`; it's gitignored, so run that script
   after cloning.
-- `scripts/` holds standalone, re-runnable entry points (currently just the
-  Mendeley training script).
+- `scripts/` holds standalone, re-runnable entry points: the Mendeley
+  training script and `compare_feature_sets.py` (see "Feature-set
+  comparison" below).
 - `notebooks/` is reserved for exploration.
 - `tests/` contains automated tests.
 
@@ -181,10 +182,68 @@ test), then fits final models on all the data and saves them to `models/`.
 
 | Target | Model | MAE (MPa) | RMSE (MPa) | R2 |
 | --- | --- | --- | --- | --- |
-| yield_strength_mpa | mean_per_cluster | 166.2 | 218.2 | 0.35 |
-| yield_strength_mpa | random_forest | 122.9 | 184.5 | 0.52 |
-| tensile_strength_mpa | mean_per_cluster | 169.3 | 226.8 | 0.35 |
-| tensile_strength_mpa | random_forest | 124.1 | 187.4 | 0.53 |
+| yield_strength_mpa | mean_per_cluster | 166.2 ± 8.7 | 218.2 ± 18.0 | 0.35 ± 0.07 |
+| yield_strength_mpa | random_forest | 122.9 ± 18.2 | 184.5 ± 31.4 | 0.52 ± 0.19 |
+| tensile_strength_mpa | mean_per_cluster | 169.3 ± 17.7 | 226.8 ± 19.4 | 0.35 ± 0.10 |
+| tensile_strength_mpa | random_forest | 124.1 ± 27.4 | 187.4 ± 41.3 | 0.53 ± 0.27 |
+
+Values are mean ± standard deviation across the 5 folds. The spread is wide
+relative to the mean (R2 std is roughly a third to a half of the mean R2),
+so treat the point estimates above as indicative, not precise.
+
+### Feature-set comparison (composition alone vs. +cluster vs. +processing type)
+
+`cluster_number` is a label the Mendeley dataset's own authors assigned by
+an undocumented method, before any train/test split existed, and its
+per-cluster mean strength varies widely (yield means from ~366 to ~837 MPa
+across the 12 clusters). That raised a question in review: is the random
+forest's gain over the baseline partly a circularity artifact of that label,
+rather than a reproducible processing signal a new composition could really
+be assigned?
+
+`scripts/compare_feature_sets.py` checks this by evaluating three feature
+sets with the *same* GroupKFold fold assignment (so any difference is the
+feature set, not which rows landed in which fold): composition alone,
+composition + `cluster_number`, and composition + a `processing_type`
+parsed from the free-text `processing_condition` column using simple
+keyword rules only (`annealed`, `normalized`, `hot_rolled`,
+`quenched_and_tempered`, `carburized`, `other` — never property values, so
+the category is derivable for a brand-new, unmeasured composition).
+
+| Target | Feature set | MAE (MPa) | R2 |
+| --- | --- | --- | --- |
+| yield_strength_mpa | composition only | 157.8 ± 18.3 | 0.40 ± 0.11 |
+| yield_strength_mpa | + cluster_number | 122.9 ± 18.2 | 0.52 ± 0.19 |
+| yield_strength_mpa | + processing_type | 119.4 ± 8.5 | 0.59 ± 0.09 |
+| tensile_strength_mpa | composition only | 150.9 ± 18.2 | 0.45 ± 0.18 |
+| tensile_strength_mpa | + cluster_number | 124.1 ± 27.4 | 0.53 ± 0.27 |
+| tensile_strength_mpa | + processing_type | 123.6 ± 15.1 | 0.57 ± 0.15 |
+
+Conclusions:
+
+- Composition alone already carries real signal (R2 0.40/0.45), so the
+  models are not solely relying on cluster or processing metadata.
+- A simple, property-blind, keyword-derived `processing_type` matches or
+  beats `cluster_number` on every metric, with a noticeably *lower*
+  fold-to-fold standard deviation. That is evidence against the circularity
+  concern: if `cluster_number`'s apparent predictive power were mostly a
+  leakage artifact of the dataset's own clustering, a crude text rule
+  derived from the same free-text field would not be expected to do as
+  well or better.
+- The six `processing_type` buckets are not a clean refinement of the 12
+  clusters: the script's cluster_label-vs-processing_type cross-check flags
+  7 of 24 observed (cluster_label, processing_type) pairs as mismatches.
+  For example, the cluster labelled "Normalized — easy-to-machine stock
+  (cold drawn)" contains 66 rows the text rule classifies as `annealed` and
+  48 as `hot_rolled`; the cluster labelled "Quenched (oil) — general-purpose
+  steel (tested)" contains rows classified `annealed`, `carburized`,
+  `hot_rolled`, and `normalized`. Several of the 12 clusters are thematically
+  mixed rather than one-processing-type buckets, so `cluster_label` text
+  should not be read as a literal description of every row in it.
+- The app still uses composition + `cluster_number` (see "Placeholder
+  behavior" above) — this comparison is a diagnostic, not yet a model
+  change. Given `processing_type`'s lower variance and freedom from the
+  circularity concern, it's a reasonable candidate to adopt in a follow-up.
 
 ### Demo limitations
 

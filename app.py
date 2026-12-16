@@ -86,7 +86,9 @@ for widget_column, element in zip(primary_columns, PRIMARY_ELEMENTS):
 with st.expander("Trace elements"):
     trace_columns = st.columns(4)
     for index, element in enumerate(TRACE_ELEMENTS):
-        default_value = float(training_data[element].median())
+        # Default to 0 (not the dataset median) so a composition the user
+        # never expands this section for matches exactly what's on screen.
+        default_value = 0.0
         composition[element] = trace_columns[index % 4].number_input(
             f"{element} (wt%)",
             min_value=0.0,
