@@ -4,9 +4,11 @@ SteelSelect is a Python web tool skeleton for predicting steel yield and
 tensile strength from alloy composition, exploring phase fractions in the
 iron-carbon (Fe-C) system, and recommending compositions.
 
-The project is intentionally a skeleton. It contains no alloy dataset, trained
-model, phase-boundary data, or implemented recommendation logic. Strength
-predictions currently return clearly marked dummy values.
+The project started as a skeleton; it now has a working demo (see
+"SteelSelect demo" below) scoped to plain-carbon/low-alloy steels from one
+dataset. The original generic `predict_strength` interface is still an
+unimplemented placeholder — see "Placeholder behavior" below for exactly
+what is and isn't real.
 
 ## Setup
 
@@ -37,14 +39,23 @@ python -m pip install -r requirements.txt
 
 ## Run the application
 
-Start the Streamlit app from the repository root:
+The app needs the trained Mendeley models on disk first (they are gitignored
+under `models/`, so run this once per clone/checkout):
+
+```shell
+python scripts/train_mendeley_models.py
+```
+
+Then start the Streamlit app from the repository root:
 
 ```shell
 streamlit run app.py
 ```
 
-The entry point currently displays the project status. The composition form
-and model-backed outputs are TODOs.
+The app covers composition + processing inputs, predicted yield/tensile
+strength, phase fractions, an Fe-C diagram, carbon equivalent, and a
+minimum-strength/maximum-carbon grade recommender — see "SteelSelect demo"
+below for scope and limitations.
 
 Run the focused tests with:
 
@@ -67,24 +78,32 @@ Developer names are intentionally not assigned in this skeleton.
 ## Project layout
 
 - `data/raw/` contains `steelbench_core_open.csv` (SteelBench, CC BY 4.0; see
-  `data/raw/LICENSE` and `data/raw/DATASET_CARD.md`) and `data/processed/` is
-  reserved for derived datasets; none is included yet.
-- `models/` is reserved for saved model files; no trained model is included.
+  `data/raw/LICENSE` and `data/raw/DATASET_CARD.md`) and
+  `steel_database_labelled_clusters.xlsx` (Mendeley jmwb9ddd43, CC BY 4.0).
+  `data/processed/` is reserved for derived datasets; none is included yet.
+- `models/` holds the saved Mendeley joblib pipelines produced by
+  `scripts/train_mendeley_models.py`; it's gitignored, so run that script
+  after cloning.
+- `scripts/` holds standalone, re-runnable entry points (currently just the
+  Mendeley training script).
 - `notebooks/` is reserved for exploration.
 - `tests/` contains automated tests.
 
 ## Placeholder behavior
 
-`steelselect.ml.prediction.predict_strength(composition)` returns zero-valued
-yield and tensile strength fields with `is_placeholder` set to `True`. These
-values are not predictions for the supplied composition and must not be used
-for engineering decisions.
+`steelselect.ml.prediction.predict_strength(composition)` is the original,
+still-unimplemented generic interface: it returns zero-valued yield and
+tensile strength fields with `is_placeholder` set to `True` and must not be
+used for engineering decisions. The Mendeley-backed path
+(`predict_mendeley_strength`, used by `app.py`) returns real model
+predictions (`is_placeholder=False`) — see "SteelSelect demo" below for what
+those predictions actually represent.
 
-The phase, plotting, preprocessing, and recommendation functions are typed
-interfaces with TODOs and raise `NotImplementedError` until implemented.
-`steelselect.ml.data.filter_nims_source` and the model comparison in
-`steelselect.ml.training` are implemented and tested (see below); no model
-from that comparison is wired into `predict_strength` yet.
+`steelselect.ml.preprocessing` is still an unimplemented TODO interface.
+`steelselect.ml.data.filter_nims_source`, the NIMS model comparison in
+`steelselect.ml.training`, the Mendeley loading/filtering/training/prediction
+path, the lever rule, the Fe-C diagram, the carbon-equivalent calculation,
+and the composition recommender are implemented and tested.
 
 ## NIMS tensile-strength model comparison
 
@@ -132,3 +151,51 @@ Averaged across the 5 folds:
   rows (median spread ~190 MPa, max 278 MPa) — almost certainly different
   unrecorded heat-treatment states of the same alloy. This caps achievable
   R2 from composition alone and should not be mistaken for label noise.
+
+## SteelSelect demo (Mendeley plain-carbon/low-alloy)
+
+`app.py` is a working demo built on the Mendeley "A database of mechanical
+properties of steels" dataset (jmwb9ddd43, CC BY 4.0), filtered to
+plain-carbon and low-alloy rows only (3,125 of 3,234 rows; see
+`steelselect.ml.data.filter_plain_carbon_or_low_alloy` for the exact
+AISI/SAE-style rule). It covers:
+
+- Composition + processing-cluster inputs, with a warning when an input is
+  outside the training data's range for that element.
+- Predicted yield and tensile strength from two random forests (inputs: all
+  reported composition elements except Fe, plus `cluster_number` as a
+  one-hot categorical; no hyperparameter tuning).
+- Phase fractions from the lever rule and a simplified Fe-C diagram with the
+  alloy's carbon content marked — both explicitly labelled "slow-cooled
+  equilibrium only": they do not model quenched/tempered microstructures.
+- IIW carbon equivalent.
+- A recommender that searches the historical rows for the lowest-carbon
+  grade meeting a minimum yield/tensile strength target.
+
+### Model evaluation
+
+`scripts/train_mendeley_models.py` evaluates a mean-per-cluster baseline
+against the random forest with 5-fold `GroupKFold` (grouped by identical
+composition, so rows sharing a composition never split across train and
+test), then fits final models on all the data and saves them to `models/`.
+
+| Target | Model | MAE (MPa) | RMSE (MPa) | R2 |
+| --- | --- | --- | --- | --- |
+| yield_strength_mpa | mean_per_cluster | 166.2 | 218.2 | 0.35 |
+| yield_strength_mpa | random_forest | 122.9 | 184.5 | 0.52 |
+| tensile_strength_mpa | mean_per_cluster | 169.3 | 226.8 | 0.35 |
+| tensile_strength_mpa | random_forest | 124.1 | 187.4 | 0.53 |
+
+### Demo limitations
+
+- **Handbook/nominal values, not lab measurements.** Composition is a
+  per-named-grade value (3,125 rows collapse to a few hundred unique
+  compositions) and `Fe` is an exact computed balance, not an independent
+  measurement. The app states this directly; treat predictions as typical
+  values for a grade and processing condition, not a certified test report.
+- **Phase fractions and the Fe-C diagram assume slow-cooled equilibrium**
+  and do not represent martensite, bainite, or other quench/temper
+  microstructures — that needs a CCT/TTT diagram, which this project does
+  not implement.
+- **The recommender only returns grades already in the historical data**; it
+  does not synthesize new compositions.

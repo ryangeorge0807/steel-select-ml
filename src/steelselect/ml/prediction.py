@@ -1,5 +1,13 @@
 """Strength prediction interface and development placeholder."""
 
+from pathlib import Path
+
+import joblib
+import pandas as pd
+from sklearn.pipeline import Pipeline
+
+from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS
+from steelselect.ml.training import MENDELEY_CLUSTER_COLUMN, MENDELEY_MODELS_DIR
 from steelselect.schema import Composition, StrengthPrediction
 
 
@@ -14,4 +22,35 @@ def predict_strength(composition: Composition) -> StrengthPrediction:
         "yield_strength_mpa": 0.0,
         "tensile_strength_mpa": 0.0,
         "is_placeholder": True,
+    }
+
+
+def load_mendeley_models(models_dir: Path = MENDELEY_MODELS_DIR) -> dict[str, Pipeline]:
+    """Load the saved Mendeley yield and tensile strength pipelines."""
+    return {
+        "yield_strength_mpa": joblib.load(models_dir / "mendeley_yield_strength_rf.joblib"),
+        "tensile_strength_mpa": joblib.load(models_dir / "mendeley_tensile_strength_rf.joblib"),
+    }
+
+
+def predict_mendeley_strength(
+    models: dict[str, Pipeline], composition: Composition, cluster_number: int
+) -> StrengthPrediction:
+    """Predict yield and tensile strength for a composition and processing cluster.
+
+    These are real model predictions (`is_placeholder=False`), trained on
+    handbook-style typical values rather than individual lab measurements;
+    callers should present them as such.
+    """
+    row = {element: composition.get(element, 0.0) for element in MENDELEY_COMPOSITION_COLUMNS}
+    row[MENDELEY_CLUSTER_COLUMN] = cluster_number
+    features = pd.DataFrame([row])
+
+    yield_strength = float(models["yield_strength_mpa"].predict(features)[0])
+    tensile_strength = float(models["tensile_strength_mpa"].predict(features)[0])
+
+    return {
+        "yield_strength_mpa": yield_strength,
+        "tensile_strength_mpa": tensile_strength,
+        "is_placeholder": False,
     }

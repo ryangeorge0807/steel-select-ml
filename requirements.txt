@@ -1,4 +1,6 @@
+joblib
 matplotlib
+openpyxl
 pandas
 pytest
 scikit-learn
