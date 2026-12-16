@@ -6,8 +6,12 @@ import joblib
 import pandas as pd
 from sklearn.pipeline import Pipeline
 
-from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS
-from steelselect.ml.training import MENDELEY_CLUSTER_COLUMN, MENDELEY_MODELS_DIR
+from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, PROCESSING_TYPE_COLUMN
+from steelselect.ml.training import (
+    MENDELEY_MODELS_DIR,
+    MENDELEY_TENSILE_IMPORTANCE_FILENAME,
+    MENDELEY_YIELD_IMPORTANCE_FILENAME,
+)
 from steelselect.schema import Composition, StrengthPrediction
 
 
@@ -34,16 +38,16 @@ def load_mendeley_models(models_dir: Path = MENDELEY_MODELS_DIR) -> dict[str, Pi
 
 
 def predict_mendeley_strength(
-    models: dict[str, Pipeline], composition: Composition, cluster_number: int
+    models: dict[str, Pipeline], composition: Composition, processing_type: str
 ) -> StrengthPrediction:
-    """Predict yield and tensile strength for a composition and processing cluster.
+    """Predict yield and tensile strength for a composition and processing type.
 
     These are real model predictions (`is_placeholder=False`), trained on
     handbook-style typical values rather than individual lab measurements;
     callers should present them as such.
     """
     row = {element: composition.get(element, 0.0) for element in MENDELEY_COMPOSITION_COLUMNS}
-    row[MENDELEY_CLUSTER_COLUMN] = cluster_number
+    row[PROCESSING_TYPE_COLUMN] = processing_type
     features = pd.DataFrame([row])
 
     yield_strength = float(models["yield_strength_mpa"].predict(features)[0])
@@ -53,4 +57,12 @@ def predict_mendeley_strength(
         "yield_strength_mpa": yield_strength,
         "tensile_strength_mpa": tensile_strength,
         "is_placeholder": False,
+    }
+
+
+def load_permutation_importance(models_dir: Path = MENDELEY_MODELS_DIR) -> dict[str, pd.DataFrame]:
+    """Load the saved yield and tensile permutation-importance tables."""
+    return {
+        "yield_strength_mpa": pd.read_csv(models_dir / MENDELEY_YIELD_IMPORTANCE_FILENAME),
+        "tensile_strength_mpa": pd.read_csv(models_dir / MENDELEY_TENSILE_IMPORTANCE_FILENAME),
     }

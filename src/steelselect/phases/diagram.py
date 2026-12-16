@@ -2,8 +2,8 @@
 
 Draws the same simplified, straight-line Fe-Fe3C boundaries used by
 `steelselect.phases.lever_rule` (0-2.14 wt% C). This is a slow-cooled
-equilibrium diagram only, not a predictor of quenched or tempered
-microstructures.
+equilibrium diagram only, not a predictor of quenched, tempered, or
+carburized microstructures.
 """
 
 import matplotlib.pyplot as plt

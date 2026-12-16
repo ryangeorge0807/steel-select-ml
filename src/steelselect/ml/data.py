@@ -57,6 +57,16 @@ PROCESSING_TYPE_CATEGORIES = [
     "other",
 ]
 
+# Human-readable labels for PROCESSING_TYPE_CATEGORIES, for UI display.
+PROCESSING_TYPE_DISPLAY_NAMES: dict[str, str] = {
+    "annealed": "Annealed",
+    "normalized": "Normalized",
+    "hot_rolled": "Hot rolled",
+    "quenched_and_tempered": "Quenched & tempered",
+    "carburized": "Carburized",
+    "other": "Other",
+}
+
 
 def load_composition_data(path: Path) -> pd.DataFrame:
     """Load composition and strength records from a project data file.

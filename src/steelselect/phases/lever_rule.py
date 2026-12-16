@@ -3,9 +3,11 @@
 Boundaries are the standard textbook straight-line approximation of the
 Fe-Fe3C equilibrium diagram (eutectoid at 0.76 wt% C / 727 C, A3 from pure
 iron at 912 C, Acm up to 2.14 wt% C / 1147 C). This is a slow-cooled
-equilibrium model only: it does not represent quenched or tempered
-microstructures (e.g. martensite, bainite), which require a time-temperature
-transformation diagram, not a lever-rule calculation.
+equilibrium model only: it does NOT represent quenched, tempered, or
+carburized microstructures (e.g. martensite, bainite, or a carburized
+case-to-core carbon gradient), which require a time-temperature
+transformation diagram and/or a diffusion model, not a lever-rule
+calculation.
 """
 
 from collections.abc import Mapping
@@ -56,8 +58,9 @@ def calculate_phase_fractions(
     """Calculate equilibrium ferrite/austenite/cementite fractions.
 
     Valid for 0-2.14 wt% C and 0-1147 C. Assumes slow cooling to equilibrium
-    at the given temperature; it is not a model of quenched or tempered
-    (non-equilibrium) microstructures.
+    at the given temperature; it is NOT a model of quenched, tempered, or
+    carburized (non-equilibrium) microstructures -- it does not describe the
+    actual microstructure of a quenched-and-tempered or carburized steel.
     """
     if not (MIN_MODEL_CARBON_PERCENT <= carbon_content_mass_percent <= MAX_MODEL_CARBON_PERCENT):
         raise ValueError(

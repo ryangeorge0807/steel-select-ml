@@ -10,6 +10,7 @@ from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import RandomForestRegressor
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import GroupKFold
@@ -117,54 +118,63 @@ def summarize_fold_metrics(results: list[FoldMetrics]) -> pd.DataFrame:
 
 # --- Mendeley plain-carbon / low-alloy strength models -------------------
 
+# `cluster_number` and its fixed 12 categories are kept only for the
+# diagnostic feature-set comparison below (see MENDELEY_FEATURE_SET_CONFIGS)
+# -- the production model and app use `processing_type` instead (see
+# README "Feature-set comparison": a property-blind, keyword-derived
+# processing_type matched or beat cluster_number with lower fold variance).
 MENDELEY_CLUSTER_COLUMN = "cluster_number"
 MENDELEY_CLUSTER_CATEGORIES = list(range(12))
-MENDELEY_FEATURE_COLUMNS = MENDELEY_COMPOSITION_COLUMNS + [MENDELEY_CLUSTER_COLUMN]
+MENDELEY_FEATURE_COLUMNS = MENDELEY_COMPOSITION_COLUMNS + [PROCESSING_TYPE_COLUMN]
 MENDELEY_YIELD_TARGET_COLUMN = "yield_strength_mpa"
 MENDELEY_TENSILE_TARGET_COLUMN = "tensile_strength_mpa"
 MENDELEY_MODELS_DIR = Path("models")
+MENDELEY_YIELD_IMPORTANCE_FILENAME = "mendeley_yield_strength_permutation_importance.csv"
+MENDELEY_TENSILE_IMPORTANCE_FILENAME = "mendeley_tensile_strength_permutation_importance.csv"
 
 
-class MeanPerClusterBaseline(BaseEstimator, RegressorMixin):
-    """Predict the training-set mean target value for a row's cluster.
+class MeanPerCategoryBaseline(BaseEstimator, RegressorMixin):
+    """Predict the training-set mean target value for a row's category.
 
-    Falls back to the overall training mean for a cluster unseen in training.
+    Falls back to the overall training mean for a category unseen in
+    training. Generic over any categorical column; defaults to
+    `processing_type`, the production model's categorical feature.
     """
 
-    def __init__(self, cluster_column: str = MENDELEY_CLUSTER_COLUMN):
-        self.cluster_column = cluster_column
+    def __init__(self, category_column: str = PROCESSING_TYPE_COLUMN):
+        self.category_column = category_column
 
-    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "MeanPerClusterBaseline":
+    def fit(self, X: pd.DataFrame, y: np.ndarray) -> "MeanPerCategoryBaseline":
         targets = pd.Series(np.asarray(y), index=X.index)
-        self.cluster_means_ = targets.groupby(X[self.cluster_column]).mean()
+        self.category_means_ = targets.groupby(X[self.category_column]).mean()
         self.global_mean_ = targets.mean()
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         return (
-            X[self.cluster_column]
-            .map(self.cluster_means_)
+            X[self.category_column]
+            .map(self.category_means_)
             .fillna(self.global_mean_)
             .to_numpy()
         )
 
 
 def build_mendeley_rf_pipeline() -> Pipeline:
-    """Build an untuned random forest pipeline over composition + cluster.
+    """Build an untuned random forest pipeline over composition + processing type.
 
-    Composition columns pass through as-is; `cluster_number` is one-hot
-    encoded over the fixed set of 12 known clusters so the encoding is
-    identical regardless of which clusters appear in a given fold.
+    Composition columns pass through as-is; `processing_type` is one-hot
+    encoded over its fixed set of 6 categories so the encoding is identical
+    regardless of which types appear in a given fold.
     """
     preprocessor = ColumnTransformer(
         transformers=[
             ("composition", "passthrough", MENDELEY_COMPOSITION_COLUMNS),
             (
-                "cluster",
+                "processing_type",
                 OneHotEncoder(
-                    categories=[MENDELEY_CLUSTER_CATEGORIES], handle_unknown="ignore"
+                    categories=[PROCESSING_TYPE_CATEGORIES], handle_unknown="ignore"
                 ),
-                [MENDELEY_CLUSTER_COLUMN],
+                [PROCESSING_TYPE_COLUMN],
             ),
         ]
     )
@@ -181,19 +191,21 @@ def evaluate_mendeley_strength_models(
     target_column: str,
     n_splits: int = N_GROUP_KFOLD_SPLITS,
 ) -> list[FoldMetrics]:
-    """Compare a mean-per-cluster baseline against a random forest.
+    """Compare a mean-per-processing-type baseline against a random forest.
 
-    Inputs are composition (all reported elements except Fe) plus
-    `cluster_number` treated as categorical. GroupKFold groups rows by
-    identical composition so that rows sharing a composition never split
-    across train and test. No hyperparameter tuning is performed.
+    `data` must already have a `processing_type` column (see
+    `steelselect.ml.data.add_processing_type_column`). Inputs are
+    composition (all reported elements except Fe) plus `processing_type`
+    treated as categorical. GroupKFold groups rows by identical composition
+    so that rows sharing a composition never split across train and test.
+    No hyperparameter tuning is performed.
     """
     X = data[MENDELEY_FEATURE_COLUMNS]
     y = data[target_column].to_numpy()
     groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
 
     models: dict[str, BaseEstimator] = {
-        "mean_per_cluster": MeanPerClusterBaseline(),
+        "mean_per_processing_type": MeanPerCategoryBaseline(),
         "random_forest": build_mendeley_rf_pipeline(),
     }
 
@@ -321,4 +333,69 @@ def save_mendeley_models(
     }
     joblib.dump(yield_model, paths["yield_strength_mpa"])
     joblib.dump(tensile_model, paths["tensile_strength_mpa"])
+    return paths
+
+
+def compute_permutation_importance(
+    data: pd.DataFrame,
+    target_column: str,
+    n_splits: int = N_GROUP_KFOLD_SPLITS,
+    n_repeats: int = 10,
+    random_state: int = 0,
+) -> pd.DataFrame:
+    """Permutation feature importance on held-out GroupKFold test folds.
+
+    For each fold, fits the production pipeline (`build_mendeley_rf_pipeline`)
+    on that fold's training rows only, then measures importance by shuffling
+    each raw input column (one composition element, or `processing_type` as
+    a single column rather than its one-hot levels) on the fold's held-out
+    test rows and recording the drop in R2 -- never on training data, so the
+    result reflects generalization rather than in-sample fit. Importances
+    are averaged across folds. No hyperparameter tuning is performed.
+    """
+    X = data[MENDELEY_FEATURE_COLUMNS]
+    y = data[target_column].to_numpy()
+    groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
+    gkf = GroupKFold(n_splits=n_splits)
+
+    per_fold_importances: list[pd.Series] = []
+    for train_idx, test_idx in gkf.split(X, y, groups=groups):
+        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+        y_train, y_test = y[train_idx], y[test_idx]
+
+        pipeline = build_mendeley_rf_pipeline()
+        pipeline.fit(X_train, y_train)
+
+        result = permutation_importance(
+            pipeline, X_test, y_test, n_repeats=n_repeats, random_state=random_state, scoring="r2"
+        )
+        per_fold_importances.append(pd.Series(result.importances_mean, index=MENDELEY_FEATURE_COLUMNS))
+
+    importances = pd.concat(per_fold_importances, axis=1)
+    return (
+        pd.DataFrame(
+            {
+                "feature": importances.index,
+                "importance_mean": importances.mean(axis=1).to_numpy(),
+                "importance_std": importances.std(axis=1).to_numpy(),
+            }
+        )
+        .sort_values("importance_mean", ascending=False)
+        .reset_index(drop=True)
+    )
+
+
+def save_permutation_importance(
+    yield_importance: pd.DataFrame,
+    tensile_importance: pd.DataFrame,
+    models_dir: Path = MENDELEY_MODELS_DIR,
+) -> dict[str, Path]:
+    """Save the yield and tensile permutation-importance tables as CSVs."""
+    models_dir.mkdir(parents=True, exist_ok=True)
+    paths = {
+        "yield_strength_mpa": models_dir / MENDELEY_YIELD_IMPORTANCE_FILENAME,
+        "tensile_strength_mpa": models_dir / MENDELEY_TENSILE_IMPORTANCE_FILENAME,
+    }
+    yield_importance.to_csv(paths["yield_strength_mpa"], index=False)
+    tensile_importance.to_csv(paths["tensile_strength_mpa"], index=False)
     return paths

@@ -7,21 +7,32 @@ import pandas as pd
 import pytest
 from sklearn.model_selection import GroupKFold
 
-from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, add_processing_type_column
-from steelselect.ml.prediction import load_mendeley_models, predict_mendeley_strength
+from steelselect.ml.data import (
+    MENDELEY_COMPOSITION_COLUMNS,
+    PROCESSING_TYPE_CATEGORIES,
+    add_processing_type_column,
+)
+from steelselect.ml.prediction import (
+    load_mendeley_models,
+    load_permutation_importance,
+    predict_mendeley_strength,
+)
 from steelselect.ml.training import (
-    MeanPerClusterBaseline,
+    MENDELEY_FEATURE_COLUMNS,
+    MeanPerCategoryBaseline,
+    compute_permutation_importance,
     composition_groups,
     evaluate_mendeley_feature_sets,
     evaluate_mendeley_strength_models,
     save_mendeley_models,
+    save_permutation_importance,
     summarize_fold_metrics,
     train_mendeley_strength_model,
 )
 
 
 def _synthetic_mendeley_data(n_groups: int = 15, rows_per_group: int = 3, seed: int = 0) -> pd.DataFrame:
-    """Small dataset with a real composition-to-strength signal plus cluster noise."""
+    """Small dataset with a real composition-to-strength signal plus category noise."""
     rng = np.random.default_rng(seed)
     rows = []
     for _ in range(n_groups):
@@ -35,25 +46,27 @@ def _synthetic_mendeley_data(n_groups: int = 15, rows_per_group: int = 3, seed: 
         base_tensile = 450 + 500 * composition["C"] + 60 * composition["Cr"]
         for _ in range(rows_per_group):
             cluster = int(rng.integers(0, 12))
+            processing_type = PROCESSING_TYPE_CATEGORIES[cluster % len(PROCESSING_TYPE_CATEGORIES)]
             row = dict(composition)
             row["cluster_number"] = cluster
+            row["processing_type"] = processing_type
             row["yield_strength_mpa"] = base_yield + cluster * 2 + rng.normal(0, 5)
             row["tensile_strength_mpa"] = base_tensile + cluster * 2 + rng.normal(0, 5)
             rows.append(row)
     return pd.DataFrame(rows)
 
 
-def test_mean_per_cluster_baseline_predicts_training_mean_and_falls_back() -> None:
-    X = pd.DataFrame({"cluster_number": [0, 0, 1, 1]})
+def test_mean_per_category_baseline_predicts_training_mean_and_falls_back() -> None:
+    X = pd.DataFrame({"processing_type": ["annealed", "annealed", "normalized", "normalized"]})
     y = np.array([10.0, 20.0, 100.0, 200.0])
-    model = MeanPerClusterBaseline()
+    model = MeanPerCategoryBaseline()
     model.fit(X, y)
 
-    predictions = model.predict(pd.DataFrame({"cluster_number": [0, 1, 2]}))
+    predictions = model.predict(pd.DataFrame({"processing_type": ["annealed", "normalized", "carburized"]}))
 
     assert predictions[0] == pytest.approx(15.0)
     assert predictions[1] == pytest.approx(150.0)
-    assert predictions[2] == pytest.approx(y.mean())  # unseen cluster -> global mean
+    assert predictions[2] == pytest.approx(y.mean())  # unseen category -> global mean
 
 
 def test_evaluate_mendeley_strength_models_returns_metrics_for_every_fold_and_model() -> None:
@@ -62,17 +75,17 @@ def test_evaluate_mendeley_strength_models_returns_metrics_for_every_fold_and_mo
     results = evaluate_mendeley_strength_models(data, target_column="yield_strength_mpa", n_splits=5)
 
     model_names = {r.model_name for r in results}
-    assert model_names == {"mean_per_cluster", "random_forest"}
+    assert model_names == {"mean_per_processing_type", "random_forest"}
     assert len(results) == 5 * len(model_names)
 
 
-def test_random_forest_beats_mean_per_cluster_baseline_on_signal_data() -> None:
+def test_random_forest_beats_mean_per_processing_type_baseline_on_signal_data() -> None:
     data = _synthetic_mendeley_data()
     results = evaluate_mendeley_strength_models(data, target_column="yield_strength_mpa", n_splits=5)
     summary = summarize_fold_metrics(results)
 
     rf_r2 = summary.loc[summary["model_name"] == "random_forest", "r2_mean"].item()
-    baseline_r2 = summary.loc[summary["model_name"] == "mean_per_cluster", "r2_mean"].item()
+    baseline_r2 = summary.loc[summary["model_name"] == "mean_per_processing_type", "r2_mean"].item()
 
     assert rf_r2 > baseline_r2
 
@@ -105,6 +118,31 @@ def test_evaluate_mendeley_feature_sets_uses_the_same_folds_for_every_feature_se
         assert len(n_test_values) == 1  # same test-set size across feature sets for a given fold
 
 
+def test_compute_permutation_importance_returns_one_row_per_feature_sorted_descending() -> None:
+    data = _synthetic_mendeley_data()
+
+    importance = compute_permutation_importance(data, target_column="yield_strength_mpa", n_repeats=3)
+
+    assert set(importance["feature"]) == set(MENDELEY_FEATURE_COLUMNS)
+    assert list(importance["importance_mean"]) == sorted(importance["importance_mean"], reverse=True)
+    # Carbon and Cr drive the synthetic signal; an element fixed at 0 for
+    # every row (and so carrying no signal) should not outrank them.
+    top_features = set(importance.head(2)["feature"])
+    assert top_features & {"C", "Cr"}
+
+
+def test_save_and_load_permutation_importance_round_trip(tmp_path: Path) -> None:
+    data = _synthetic_mendeley_data()
+    yield_importance = compute_permutation_importance(data, "yield_strength_mpa", n_repeats=3)
+    tensile_importance = compute_permutation_importance(data, "tensile_strength_mpa", n_repeats=3)
+
+    save_permutation_importance(yield_importance, tensile_importance, models_dir=tmp_path)
+    loaded = load_permutation_importance(models_dir=tmp_path)
+
+    assert set(loaded["yield_strength_mpa"]["feature"]) == set(MENDELEY_FEATURE_COLUMNS)
+    assert set(loaded["tensile_strength_mpa"]["feature"]) == set(MENDELEY_FEATURE_COLUMNS)
+
+
 def test_train_save_load_and_predict_round_trip(tmp_path: Path) -> None:
     data = _synthetic_mendeley_data()
     yield_model = train_mendeley_strength_model(data, "yield_strength_mpa")
@@ -119,7 +157,7 @@ def test_train_save_load_and_predict_round_trip(tmp_path: Path) -> None:
     composition["C"] = 0.4
     composition["Cr"] = 1.0
 
-    prediction = predict_mendeley_strength(models, composition, cluster_number=0)
+    prediction = predict_mendeley_strength(models, composition, processing_type="annealed")
 
     assert prediction["is_placeholder"] is False
     assert prediction["yield_strength_mpa"] > 0

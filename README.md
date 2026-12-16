@@ -159,37 +159,58 @@ Averaged across the 5 folds:
 properties of steels" dataset (jmwb9ddd43, CC BY 4.0), filtered to
 plain-carbon and low-alloy rows only (3,125 of 3,234 rows; see
 `steelselect.ml.data.filter_plain_carbon_or_low_alloy` for the exact
-AISI/SAE-style rule). It covers:
+AISI/SAE-style rule). The app has three tabs:
 
-- Composition + processing-cluster inputs, with a warning when an input is
-  outside the training data's range for that element.
-- Predicted yield and tensile strength from two random forests (inputs: all
-  reported composition elements except Fe, plus `cluster_number` as a
-  one-hot categorical; no hyperparameter tuning).
-- Phase fractions from the lever rule and a simplified Fe-C diagram with the
-  alloy's carbon content marked — both explicitly labelled "slow-cooled
-  equilibrium only": they do not model quenched/tempered microstructures.
-- IIW carbon equivalent.
-- A recommender that searches the historical rows for the lowest-carbon
-  grade meeting a minimum yield/tensile strength target.
+- **Predict** — composition inputs (primary elements, plus trace elements in
+  an expander defaulting to 0) and a processing-type dropdown with readable
+  labels ("Quenched & tempered", not `quenched_and_tempered`); a warning
+  when an input is outside the training data's range for that element;
+  predicted yield and tensile strength as large metric cards from two
+  random forests (inputs: all reported composition elements except Fe, plus
+  `processing_type` as a one-hot categorical — see "Feature-set comparison"
+  for why `processing_type` replaced `cluster_number`; no hyperparameter
+  tuning); IIW carbon equivalent; and a permutation-feature-importance
+  chart (see "Feature importance" below).
+- **Phase Analysis** — phase fractions from the lever rule and a simplified
+  Fe-C diagram with the alloy's carbon content marked, both explicitly
+  labelled "slow-cooled equilibrium only"; if the selected processing type
+  is `quenched_and_tempered` or `carburized`, an explicit warning that these
+  equilibrium fractions do not describe that route's actual microstructure
+  (see "Demo limitations").
+- **Recommend** — searches the historical rows for the lowest-carbon grade
+  meeting a minimum yield/tensile strength target.
 
 ### Model evaluation
 
-`scripts/train_mendeley_models.py` evaluates a mean-per-cluster baseline
-against the random forest with 5-fold `GroupKFold` (grouped by identical
-composition, so rows sharing a composition never split across train and
-test), then fits final models on all the data and saves them to `models/`.
+`scripts/train_mendeley_models.py` evaluates a mean-per-processing-type
+baseline against the random forest with 5-fold `GroupKFold` (grouped by
+identical composition, so rows sharing a composition never split across
+train and test), then fits final models on all the data and saves them to
+`models/`.
 
 | Target | Model | MAE (MPa) | RMSE (MPa) | R2 |
 | --- | --- | --- | --- | --- |
-| yield_strength_mpa | mean_per_cluster | 166.2 ± 8.7 | 218.2 ± 18.0 | 0.35 ± 0.07 |
-| yield_strength_mpa | random_forest | 122.9 ± 18.2 | 184.5 ± 31.4 | 0.52 ± 0.19 |
-| tensile_strength_mpa | mean_per_cluster | 169.3 ± 17.7 | 226.8 ± 19.4 | 0.35 ± 0.10 |
-| tensile_strength_mpa | random_forest | 124.1 ± 27.4 | 187.4 ± 41.3 | 0.53 ± 0.27 |
+| yield_strength_mpa | mean_per_processing_type | 175.7 ± 10.6 | 227.1 ± 23.5 | 0.30 ± 0.06 |
+| yield_strength_mpa | random_forest | 119.4 ± 8.5 | 171.6 ± 13.5 | 0.59 ± 0.09 |
+| tensile_strength_mpa | mean_per_processing_type | 182.0 ± 17.7 | 238.0 ± 26.3 | 0.29 ± 0.12 |
+| tensile_strength_mpa | random_forest | 123.6 ± 15.1 | 180.9 ± 12.6 | 0.57 ± 0.15 |
 
 Values are mean ± standard deviation across the 5 folds. The spread is wide
-relative to the mean (R2 std is roughly a third to a half of the mean R2),
-so treat the point estimates above as indicative, not precise.
+relative to the mean (R2 std is roughly a fifth to a third of the mean R2
+for the random forest), so treat the point estimates above as indicative,
+not precise.
+
+### Feature importance
+
+`compute_permutation_importance` (in `steelselect.ml.training`) measures
+each feature's contribution by shuffling it on the held-out test rows of
+each GroupKFold fold — never on training rows — and recording the drop in
+R2, then averaging across folds. `scripts/train_mendeley_models.py` saves
+the result to `models/mendeley_{target}_permutation_importance.csv`, and the
+app's Predict tab renders it as a bar chart (with error bars across folds)
+for yield and tensile. `processing_type` is consistently the single most
+important feature for both targets, ahead of every individual composition
+element.
 
 ### Feature-set comparison (composition alone vs. +cluster vs. +processing type)
 
@@ -240,10 +261,13 @@ Conclusions:
   `hot_rolled`, and `normalized`. Several of the 12 clusters are thematically
   mixed rather than one-processing-type buckets, so `cluster_label` text
   should not be read as a literal description of every row in it.
-- The app still uses composition + `cluster_number` (see "Placeholder
-  behavior" above) — this comparison is a diagnostic, not yet a model
-  change. Given `processing_type`'s lower variance and freedom from the
-  circularity concern, it's a reasonable candidate to adopt in a follow-up.
+- Following this comparison, the app and saved models switched from
+  composition + `cluster_number` to composition + `processing_type` (see
+  "Model evaluation" above for the updated numbers). `cluster_number` and
+  `cluster_label` are kept in the loaded data and in
+  `MENDELEY_FEATURE_SET_CONFIGS` only so `scripts/compare_feature_sets.py`
+  can still be re-run for this comparison; they are no longer part of the
+  production model or the UI.
 
 ### Demo limitations
 
@@ -253,8 +277,10 @@ Conclusions:
   measurement. The app states this directly; treat predictions as typical
   values for a grade and processing condition, not a certified test report.
 - **Phase fractions and the Fe-C diagram assume slow-cooled equilibrium**
-  and do not represent martensite, bainite, or other quench/temper
-  microstructures — that needs a CCT/TTT diagram, which this project does
-  not implement.
+  and do not represent martensite, bainite, a carburized case-to-core
+  carbon gradient, or other quenched/tempered/carburized microstructures —
+  that needs a CCT/TTT diagram and/or a diffusion model, which this project
+  does not implement. The Phase Analysis tab warns explicitly when the
+  selected processing type is `quenched_and_tempered` or `carburized`.
 - **The recommender only returns grades already in the historical data**; it
   does not synthesize new compositions.
