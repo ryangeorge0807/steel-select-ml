@@ -52,6 +52,14 @@ def _lever_rule(composition: float, lower: float, upper: float) -> tuple[float, 
     return 1.0 - fraction_upper, fraction_upper
 
 
+def _check_carbon_range(carbon_content_mass_percent: float) -> None:
+    if not (MIN_MODEL_CARBON_PERCENT <= carbon_content_mass_percent <= MAX_MODEL_CARBON_PERCENT):
+        raise ValueError(
+            f"carbon_content_mass_percent must be between {MIN_MODEL_CARBON_PERCENT} "
+            f"and {MAX_MODEL_CARBON_PERCENT}, got {carbon_content_mass_percent}"
+        )
+
+
 def calculate_phase_fractions(
     carbon_content_mass_percent: float, temperature_celsius: float
 ) -> Mapping[str, float]:
@@ -62,11 +70,7 @@ def calculate_phase_fractions(
     carburized (non-equilibrium) microstructures -- it does not describe the
     actual microstructure of a quenched-and-tempered or carburized steel.
     """
-    if not (MIN_MODEL_CARBON_PERCENT <= carbon_content_mass_percent <= MAX_MODEL_CARBON_PERCENT):
-        raise ValueError(
-            f"carbon_content_mass_percent must be between {MIN_MODEL_CARBON_PERCENT} "
-            f"and {MAX_MODEL_CARBON_PERCENT}, got {carbon_content_mass_percent}"
-        )
+    _check_carbon_range(carbon_content_mass_percent)
     if not (MIN_MODEL_TEMPERATURE_C <= temperature_celsius <= MAX_MODEL_TEMPERATURE_C):
         raise ValueError(
             f"temperature_celsius must be between {MIN_MODEL_TEMPERATURE_C} "
@@ -100,3 +104,63 @@ def calculate_phase_fractions(
         fractions[AUSTENITE_PHASE_NAME] = austenite
         fractions[CEMENTITE_PHASE_NAME] = cementite
     return fractions
+
+
+def calculate_microconstituent_fractions(
+    carbon_content_mass_percent: float,
+) -> tuple[Mapping[str, float], list[str]]:
+    """Calculate slow-cooled mass fractions just below the eutectoid temperature.
+
+    Returns `(fractions, steps)`: `fractions` has the keys
+    "proeutectoid_ferrite", "pearlite" and "proeutectoid_cementite" (summing to
+    1.0), and `steps` is the lever-rule working as text. Valid for 0-2.14 wt% C.
+    At or below the ferrite solubility limit the result is all ferrite; the
+    small amount of tertiary cementite is neglected.
+    """
+    _check_carbon_range(carbon_content_mass_percent)
+
+    carbon = carbon_content_mass_percent
+    eutectoid = EUTECTOID_CARBON_PERCENT
+    ferrite_limit = ALPHA_FERRITE_CARBON_PERCENT
+    cementite_carbon = CEMENTITE_CARBON_PERCENT
+    proeutectoid_ferrite = 0.0
+    proeutectoid_cementite = 0.0
+    steps = [
+        f"Lever rule just below {EUTECTOID_TEMPERATURE_C:g} C for {carbon:g} wt% C "
+        f"(ferrite {ferrite_limit:g}, eutectoid {eutectoid:g}, cementite {cementite_carbon:g} wt% C)."
+    ]
+
+    if carbon <= ferrite_limit:
+        proeutectoid_ferrite, pearlite = 1.0, 0.0
+        steps.append(
+            f"{carbon:g} wt% C is at or below the ferrite solubility limit ({ferrite_limit:g} wt% C): "
+            "all ferrite, no pearlite (tertiary cementite neglected)."
+        )
+    elif carbon < eutectoid:
+        proeutectoid_ferrite, pearlite = _lever_rule(carbon, ferrite_limit, eutectoid)
+        steps += [
+            f"Hypoeutectoid ({carbon:g} < {eutectoid:g}): proeutectoid ferrite forms before pearlite.",
+            f"Proeutectoid ferrite = ({eutectoid:g} - {carbon:g}) / ({eutectoid:g} - {ferrite_limit:g}) "
+            f"= {proeutectoid_ferrite:.1%}",
+            f"Pearlite = ({carbon:g} - {ferrite_limit:g}) / ({eutectoid:g} - {ferrite_limit:g}) "
+            f"= {pearlite:.1%}",
+        ]
+    elif carbon == eutectoid:
+        pearlite = 1.0
+        steps.append(f"{carbon:g} wt% C is the eutectoid composition: 100% pearlite.")
+    else:
+        pearlite, proeutectoid_cementite = _lever_rule(carbon, eutectoid, cementite_carbon)
+        steps += [
+            f"Hypereutectoid ({carbon:g} > {eutectoid:g}): proeutectoid cementite forms before pearlite.",
+            f"Proeutectoid cementite = ({carbon:g} - {eutectoid:g}) / ({cementite_carbon:g} - {eutectoid:g}) "
+            f"= {proeutectoid_cementite:.2%}",
+            f"Pearlite = ({cementite_carbon:g} - {carbon:g}) / ({cementite_carbon:g} - {eutectoid:g}) "
+            f"= {pearlite:.2%}",
+        ]
+
+    fractions = {
+        "proeutectoid_ferrite": proeutectoid_ferrite,
+        "pearlite": pearlite,
+        "proeutectoid_cementite": proeutectoid_cementite,
+    }
+    return fractions, steps

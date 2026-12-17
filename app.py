@@ -20,7 +20,7 @@ from steelselect.ml.prediction import (
     predict_mendeley_strength,
 )
 from steelselect.phases.diagram import plot_fe_c_diagram
-from steelselect.phases.lever_rule import calculate_phase_fractions
+from steelselect.phases.lever_rule import calculate_microconstituent_fractions, calculate_phase_fractions
 from steelselect.recommend.carbon_equivalent import calculate_carbon_equivalent
 from steelselect.recommend.search import search_compositions
 
@@ -217,6 +217,18 @@ with phase_tab:
         for phase_column, phase_name in zip(phase_columns, ["ferrite", "austenite", "cementite"]):
             with phase_column.container(border=True):
                 st.metric(phase_name.capitalize(), f"{phase_fractions[phase_name] * 100:.1f}%")
+    except ValueError as exc:
+        st.warning(str(exc))
+
+    st.header("Microconstituents just below 727 °C")
+    st.caption("Slow-cooled equilibrium only; independent of the temperature slider.")
+    try:
+        microconstituents, working_steps = calculate_microconstituent_fractions(composition["C"])
+        microconstituent_columns = st.columns(3)
+        for column, (name, fraction) in zip(microconstituent_columns, microconstituents.items()):
+            with column.container(border=True):
+                st.metric(name.replace("_", " ").capitalize(), f"{fraction * 100:.2f}%")
+        st.markdown("\n".join(f"{number}. {step}" for number, step in enumerate(working_steps, 1)))
     except ValueError as exc:
         st.warning(str(exc))
 

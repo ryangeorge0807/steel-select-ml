@@ -2,7 +2,7 @@
 
 import pytest
 
-from steelselect.phases.lever_rule import calculate_phase_fractions
+from steelselect.phases.lever_rule import calculate_microconstituent_fractions, calculate_phase_fractions
 
 
 def test_hypoeutectoid_steel_below_eutectoid_temperature_gives_ferrite_and_cementite() -> None:
@@ -78,3 +78,52 @@ def test_carbon_out_of_model_range_raises() -> None:
 def test_temperature_out_of_model_range_raises() -> None:
     with pytest.raises(ValueError):
         calculate_phase_fractions(carbon_content_mass_percent=0.4, temperature_celsius=-10.0)
+
+
+# Hand-worked lever rule just below 727 C:
+#   C=0.2:  pro-ferrite = (0.76-0.2)/(0.76-0.022) = 0.56/0.738 = 0.75881
+#   C=1.0:  pro-cementite = (1.0-0.76)/(6.67-0.76) = 0.24/5.91 = 0.04061
+#   C=2.14: pro-cementite = 1.38/5.91 = 0.23350
+@pytest.mark.parametrize(
+    "carbon,ferrite,pearlite,cementite",
+    [
+        (0.0, 1.0, 0.0, 0.0),
+        (0.01, 1.0, 0.0, 0.0),
+        (0.022, 1.0, 0.0, 0.0),
+        (0.2, 0.759, 0.241, 0.0),
+        (0.76, 0.0, 1.0, 0.0),
+        (1.0, 0.0, 0.9594, 0.0406),
+        (2.14, 0.0, 0.7665, 0.2335),
+    ],
+)
+def test_microconstituent_fractions_match_hand_calculation(
+    carbon: float, ferrite: float, pearlite: float, cementite: float
+) -> None:
+    fractions, steps = calculate_microconstituent_fractions(carbon)
+
+    assert fractions["proeutectoid_ferrite"] == pytest.approx(ferrite, abs=5e-4)
+    assert fractions["pearlite"] == pytest.approx(pearlite, abs=5e-4)
+    assert fractions["proeutectoid_cementite"] == pytest.approx(cementite, abs=5e-4)
+    assert sum(fractions.values()) == pytest.approx(1.0)
+    assert steps and all(isinstance(step, str) for step in steps)
+
+
+@pytest.mark.parametrize(
+    "carbon,expected_text",
+    [
+        (0.01, "ferrite solubility"),
+        (0.2, "(0.76 - 0.2) / (0.76 - 0.022) = 75.9%"),
+        (0.76, "eutectoid"),
+        (1.0, "(1 - 0.76) / (6.67 - 0.76) = 4.06%"),
+    ],
+)
+def test_microconstituent_steps_show_the_working(carbon: float, expected_text: str) -> None:
+    _, steps = calculate_microconstituent_fractions(carbon)
+
+    assert expected_text in "\n".join(steps)
+
+
+@pytest.mark.parametrize("carbon", [-0.1, 2.15, 3.0, float("nan")])
+def test_microconstituent_carbon_out_of_model_range_raises(carbon: float) -> None:
+    with pytest.raises(ValueError):
+        calculate_microconstituent_fractions(carbon)
