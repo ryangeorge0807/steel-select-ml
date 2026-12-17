@@ -11,8 +11,12 @@ from steelselect.ml.data import (
     load_mendeley_steel_database,
 )
 from steelselect.ml.training import (
+    build_composition_grid,
+    build_mendeley_rf_pipeline,
+    compare_yield_approaches,
     compute_permutation_importance,
     evaluate_mendeley_strength_models,
+    percent_yield_above_tensile,
     save_mendeley_models,
     save_permutation_importance,
     summarize_fold_metrics,
@@ -20,6 +24,23 @@ from steelselect.ml.training import (
 )
 
 RAW_DATA_PATH = Path("data/raw/steel_database_labelled_clusters.xlsx")
+
+
+def _print_yield_comparison(data, yield_model, tensile_model) -> None:
+    print("\n=== yield: separate models vs. ratio x tensile (same GroupKFold) ===")
+    results, violations = compare_yield_approaches(data)
+    print(summarize_fold_metrics(results).to_string(index=False))
+    print("\n% of held-out predictions with yield > tensile (mean, std over folds):")
+    print(violations.groupby("model_name")["percent_yield_above_tensile"].agg(["mean", "std"]))
+
+    grid = build_composition_grid(data)
+    direct = build_mendeley_rf_pipeline().fit(
+        data[grid.columns], data["yield_strength_mpa"].to_numpy()
+    )
+    tensile = tensile_model.predict(grid)
+    print(f"\n% of {len(grid)} grid points with yield > tensile:")
+    for name, model in {"separate_models": direct, "ratio_times_tensile": yield_model}.items():
+        print(f"  {name}: {percent_yield_above_tensile(model.predict(grid), tensile):.1f}")
 
 
 def main() -> None:
@@ -42,6 +63,7 @@ def main() -> None:
 
     yield_model = train_mendeley_strength_model(data, "yield_strength_mpa")
     tensile_model = train_mendeley_strength_model(data, "tensile_strength_mpa")
+    _print_yield_comparison(data, yield_model, tensile_model)
     model_paths = save_mendeley_models(yield_model, tensile_model)
     importance_paths = save_permutation_importance(
         importances["yield_strength_mpa"], importances["tensile_strength_mpa"]

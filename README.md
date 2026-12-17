@@ -162,7 +162,8 @@ AISI/SAE-style rule). The app has three tabs:
   labels ("Quenched & tempered", not `quenched_and_tempered`); a warning
   when an input is outside the training data's range for that element;
   predicted yield and tensile strength as large metric cards from two
-  random forests (inputs: all reported composition elements except Fe, plus
+  random forests (tensile strength, and the yield/tensile ratio — see "Yield
+  as ratio x tensile"; inputs: all reported composition elements except Fe, plus
   `processing_type` as a one-hot categorical — see "Feature-set comparison"
   for why `processing_type` replaced `cluster_number`; no hyperparameter
   tuning); IIW carbon equivalent; and a permutation-feature-importance
@@ -187,14 +188,41 @@ train and test), then fits final models on all the data and saves them to
 | Target | Model | MAE (MPa) | RMSE (MPa) | R2 |
 | --- | --- | --- | --- | --- |
 | yield_strength_mpa | mean_per_processing_type | 175.7 ± 10.6 | 227.1 ± 23.5 | 0.30 ± 0.06 |
-| yield_strength_mpa | random_forest | 119.4 ± 8.5 | 171.6 ± 13.5 | 0.59 ± 0.09 |
+| yield_strength_mpa | random_forest (ratio x tensile) | 123.7 ± 8.8 | 178.2 ± 15.2 | 0.56 ± 0.10 |
 | tensile_strength_mpa | mean_per_processing_type | 182.0 ± 17.7 | 238.0 ± 26.3 | 0.29 ± 0.12 |
 | tensile_strength_mpa | random_forest | 123.6 ± 15.1 | 180.9 ± 12.6 | 0.57 ± 0.15 |
 
 Values are mean ± standard deviation across the 5 folds. The spread is wide
-relative to the mean (R2 std is roughly a fifth to a third of the mean R2
+relative to the mean (R2 std is roughly a sixth to a quarter of the mean R2
 for the random forest), so treat the point estimates above as indicative,
 not precise.
+
+### Yield as ratio x tensile
+
+Two independent forests can predict a yield strength above the tensile
+strength, which is physically inconsistent. Both options below were compared
+with the same GroupKFold folds (grouped by composition); they share the same
+tensile model.
+
+| Yield approach | Yield MAE (MPa) | Yield R2 | Held-out yield > tensile | Grid yield > tensile |
+| --- | --- | --- | --- | --- |
+| separate models (previous) | 119.4 ± 8.5 | 0.59 ± 0.09 | 0.9 ± 1.2 % | 14.0 % |
+| ratio x tensile (used) | 123.7 ± 8.8 | 0.56 ± 0.10 | 0 % | 0 % |
+
+The model now predicts `yield = min(ratio, 1) x tensile`. It costs about
+0.03 in yield R2 and 4 MPa in MAE (within the fold-to-fold spread, and under
+the 0.05 R2 drop we set as the limit) and guarantees yield <= tensile.
+
+The grid is C 0.10-1.00 % in 0.05 steps for all six processing types (114
+points), with Mn, Si, Cr, Ni and Mo at their training medians and all other
+elements 0 (the app's input defaults). Grid predictions come from models
+fitted on all rows.
+
+Data oddity: two rows (entries 1357 and 2664, ASTM A611 Grade D) list yield
+360 MPa above tensile 275 MPa, possibly swapped in the source. They are used
+unchanged; only the predicted ratio is clipped.
+
+`scripts/train_mendeley_models.py` prints this comparison.
 
 ### Feature importance
 
@@ -226,6 +254,9 @@ parsed from the free-text `processing_condition` column using simple
 keyword rules only (`annealed`, `normalized`, `hot_rolled`,
 `quenched_and_tempered`, `carburized`, `other` — never property values, so
 the category is derivable for a brand-new, unmeasured composition).
+
+The yield rows in this table use a forest that predicts yield directly, not
+the ratio x tensile model now in production.
 
 | Target | Feature set | MAE (MPa) | R2 |
 | --- | --- | --- | --- |

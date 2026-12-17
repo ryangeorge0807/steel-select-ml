@@ -10,7 +10,10 @@ from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, PROCESSING_TYPE_CO
 from steelselect.ml.training import (
     MENDELEY_MODELS_DIR,
     MENDELEY_TENSILE_IMPORTANCE_FILENAME,
+    MENDELEY_TENSILE_MODEL_FILENAME,
     MENDELEY_YIELD_IMPORTANCE_FILENAME,
+    MENDELEY_YIELD_RATIO_MODEL_FILENAME,
+    YieldRatioModel,
 )
 from steelselect.schema import Composition, StrengthPrediction
 
@@ -29,16 +32,20 @@ def predict_strength(composition: Composition) -> StrengthPrediction:
     }
 
 
-def load_mendeley_models(models_dir: Path = MENDELEY_MODELS_DIR) -> dict[str, Pipeline]:
-    """Load the saved Mendeley yield and tensile strength pipelines."""
+def load_mendeley_models(
+    models_dir: Path = MENDELEY_MODELS_DIR,
+) -> dict[str, Pipeline | YieldRatioModel]:
+    """Load the saved tensile model and build the yield model on top of it."""
+    tensile_model = joblib.load(models_dir / MENDELEY_TENSILE_MODEL_FILENAME)
+    ratio_model = joblib.load(models_dir / MENDELEY_YIELD_RATIO_MODEL_FILENAME)
     return {
-        "yield_strength_mpa": joblib.load(models_dir / "mendeley_yield_strength_rf.joblib"),
-        "tensile_strength_mpa": joblib.load(models_dir / "mendeley_tensile_strength_rf.joblib"),
+        "yield_strength_mpa": YieldRatioModel(ratio_model, tensile_model),
+        "tensile_strength_mpa": tensile_model,
     }
 
 
 def predict_mendeley_strength(
-    models: dict[str, Pipeline], composition: Composition, processing_type: str
+    models: dict[str, Pipeline | YieldRatioModel], composition: Composition, processing_type: str
 ) -> StrengthPrediction:
     """Predict yield and tensile strength for a composition and processing type.
 

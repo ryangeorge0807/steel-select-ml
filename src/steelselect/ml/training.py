@@ -129,6 +129,11 @@ MENDELEY_FEATURE_COLUMNS = MENDELEY_COMPOSITION_COLUMNS + [PROCESSING_TYPE_COLUM
 MENDELEY_YIELD_TARGET_COLUMN = "yield_strength_mpa"
 MENDELEY_TENSILE_TARGET_COLUMN = "tensile_strength_mpa"
 MENDELEY_MODELS_DIR = Path("models")
+MENDELEY_YIELD_RATIO_MODEL_FILENAME = "mendeley_yield_ratio_rf.joblib"
+MENDELEY_TENSILE_MODEL_FILENAME = "mendeley_tensile_strength_rf.joblib"
+# Elements the app pre-fills with the training median; all others default to 0.
+MENDELEY_PRIMARY_ELEMENTS = ["C", "Mn", "Si", "Cr", "Ni", "Mo"]
+GRID_CARBON_PERCENT = np.round(np.arange(0.10, 1.0001, 0.05), 2)
 MENDELEY_YIELD_IMPORTANCE_FILENAME = "mendeley_yield_strength_permutation_importance.csv"
 MENDELEY_TENSILE_IMPORTANCE_FILENAME = "mendeley_tensile_strength_permutation_importance.csv"
 
@@ -186,6 +191,109 @@ def build_mendeley_rf_pipeline() -> Pipeline:
     )
 
 
+class YieldRatioModel(RegressorMixin, BaseEstimator):
+    """Predict yield strength as (yield / tensile ratio) x tensile strength.
+
+    The predicted ratio is clipped to at most 1, so predicted yield can never
+    exceed the predicted tensile strength of `tensile_model`.
+    """
+
+    def __init__(self, ratio_model: Pipeline | None = None, tensile_model: Pipeline | None = None):
+        self.ratio_model = ratio_model
+        self.tensile_model = tensile_model
+
+    def fit(self, X: pd.DataFrame, y_yield: np.ndarray, y_tensile: np.ndarray) -> "YieldRatioModel":
+        ratio = np.asarray(y_yield, dtype=float) / np.asarray(y_tensile, dtype=float)
+        self.ratio_model = build_mendeley_rf_pipeline().fit(X, ratio)
+        self.tensile_model = build_mendeley_rf_pipeline().fit(X, np.asarray(y_tensile))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        ratio = np.minimum(self.ratio_model.predict(X), 1.0)
+        return ratio * self.tensile_model.predict(X)
+
+
+def _fit_target_model(data: pd.DataFrame, target_column: str) -> Pipeline | YieldRatioModel:
+    """Fit the production model for one target on the given rows."""
+    X = data[MENDELEY_FEATURE_COLUMNS]
+    if target_column == MENDELEY_YIELD_TARGET_COLUMN:
+        return YieldRatioModel().fit(
+            X,
+            data[MENDELEY_YIELD_TARGET_COLUMN].to_numpy(),
+            data[MENDELEY_TENSILE_TARGET_COLUMN].to_numpy(),
+        )
+    return build_mendeley_rf_pipeline().fit(X, data[target_column].to_numpy())
+
+
+def percent_yield_above_tensile(yield_strength: np.ndarray, tensile_strength: np.ndarray) -> float:
+    """Percentage of predictions where yield strength exceeds tensile strength."""
+    return float(100.0 * np.mean(np.asarray(yield_strength) > np.asarray(tensile_strength)))
+
+
+def compare_yield_approaches(
+    data: pd.DataFrame, n_splits: int = N_GROUP_KFOLD_SPLITS
+) -> tuple[list[FoldMetrics], pd.DataFrame]:
+    """Compare a direct yield forest against ratio x tensile on the same folds.
+
+    Returns held-out yield metrics for both approaches, plus one row per fold
+    with the percentage of held-out predictions where yield > tensile. Both
+    approaches share the same tensile model.
+    """
+    X = data[MENDELEY_FEATURE_COLUMNS]
+    y_yield = data[MENDELEY_YIELD_TARGET_COLUMN].to_numpy()
+    y_tensile = data[MENDELEY_TENSILE_TARGET_COLUMN].to_numpy()
+    groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
+
+    results: list[FoldMetrics] = []
+    violations: list[dict] = []
+    folds = GroupKFold(n_splits=n_splits).split(X, y_yield, groups=groups)
+    for fold, (train_idx, test_idx) in enumerate(folds):
+        train, X_test = data.iloc[train_idx], X.iloc[test_idx]
+        direct = build_mendeley_rf_pipeline().fit(X.iloc[train_idx], y_yield[train_idx])
+        ratio = _fit_target_model(train, MENDELEY_YIELD_TARGET_COLUMN)
+        tensile = ratio.tensile_model.predict(X_test)
+
+        for name, model in {"separate_models": direct, "ratio_times_tensile": ratio}.items():
+            prediction = model.predict(X_test)
+            results.append(
+                FoldMetrics(
+                    fold=fold,
+                    model_name=name,
+                    n_test=len(test_idx),
+                    mae=mean_absolute_error(y_yield[test_idx], prediction),
+                    rmse=mean_squared_error(y_yield[test_idx], prediction) ** 0.5,
+                    r2=r2_score(y_yield[test_idx], prediction),
+                )
+            )
+            violations.append(
+                {
+                    "fold": fold,
+                    "model_name": name,
+                    "percent_yield_above_tensile": percent_yield_above_tensile(prediction, tensile),
+                }
+            )
+
+    return results, pd.DataFrame(violations)
+
+
+def build_composition_grid(data: pd.DataFrame) -> pd.DataFrame:
+    """Grid of C 0.10-1.00 % (step 0.05) crossed with every processing type.
+
+    Other elements are fixed at the app's input defaults: Mn, Si, Cr, Ni and
+    Mo at their medians in `data`, every remaining element at 0.
+    """
+    base = {element: 0.0 for element in MENDELEY_COMPOSITION_COLUMNS}
+    for element in MENDELEY_PRIMARY_ELEMENTS:
+        base[element] = float(data[element].median())
+    return pd.DataFrame(
+        [
+            {**base, "C": float(carbon), PROCESSING_TYPE_COLUMN: processing_type}
+            for processing_type in PROCESSING_TYPE_CATEGORIES
+            for carbon in GRID_CARBON_PERCENT
+        ]
+    )
+
+
 def evaluate_mendeley_strength_models(
     data: pd.DataFrame,
     target_column: str,
@@ -198,16 +306,13 @@ def evaluate_mendeley_strength_models(
     composition (all reported elements except Fe) plus `processing_type`
     treated as categorical. GroupKFold groups rows by identical composition
     so that rows sharing a composition never split across train and test.
-    No hyperparameter tuning is performed.
+    No hyperparameter tuning is performed. For yield strength the random
+    forest is the production `YieldRatioModel`, which also needs the tensile
+    column.
     """
     X = data[MENDELEY_FEATURE_COLUMNS]
     y = data[target_column].to_numpy()
     groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
-
-    models: dict[str, BaseEstimator] = {
-        "mean_per_processing_type": MeanPerCategoryBaseline(),
-        "random_forest": build_mendeley_rf_pipeline(),
-    }
 
     gkf = GroupKFold(n_splits=n_splits)
     results: list[FoldMetrics] = []
@@ -216,9 +321,11 @@ def evaluate_mendeley_strength_models(
         X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
         y_train, y_test = y[train_idx], y[test_idx]
 
-        for name, model in models.items():
-            fitted = clone(model)
-            fitted.fit(X_train, y_train)
+        models = {
+            "mean_per_processing_type": MeanPerCategoryBaseline().fit(X_train, y_train),
+            "random_forest": _fit_target_model(data.iloc[train_idx], target_column),
+        }
+        for name, fitted in models.items():
             prediction = fitted.predict(X_test)
 
             results.append(
@@ -313,25 +420,29 @@ def evaluate_mendeley_feature_sets(
     return results
 
 
-def train_mendeley_strength_model(data: pd.DataFrame, target_column: str) -> Pipeline:
-    """Fit a random forest pipeline on the full dataset for one target."""
-    pipeline = build_mendeley_rf_pipeline()
-    pipeline.fit(data[MENDELEY_FEATURE_COLUMNS], data[target_column].to_numpy())
-    return pipeline
+def train_mendeley_strength_model(
+    data: pd.DataFrame, target_column: str
+) -> Pipeline | YieldRatioModel:
+    """Fit the production model on the full dataset for one target."""
+    return _fit_target_model(data, target_column)
 
 
 def save_mendeley_models(
-    yield_model: Pipeline,
+    yield_model: YieldRatioModel,
     tensile_model: Pipeline,
     models_dir: Path = MENDELEY_MODELS_DIR,
 ) -> dict[str, Path]:
-    """Save the fitted yield and tensile pipelines as joblib files."""
+    """Save the yield/tensile ratio and tensile pipelines as joblib files.
+
+    Only the ratio pipeline of `yield_model` is stored under the yield key;
+    the loader recombines it with the saved tensile pipeline.
+    """
     models_dir.mkdir(parents=True, exist_ok=True)
     paths = {
-        "yield_strength_mpa": models_dir / "mendeley_yield_strength_rf.joblib",
-        "tensile_strength_mpa": models_dir / "mendeley_tensile_strength_rf.joblib",
+        "yield_strength_mpa": models_dir / MENDELEY_YIELD_RATIO_MODEL_FILENAME,
+        "tensile_strength_mpa": models_dir / MENDELEY_TENSILE_MODEL_FILENAME,
     }
-    joblib.dump(yield_model, paths["yield_strength_mpa"])
+    joblib.dump(yield_model.ratio_model, paths["yield_strength_mpa"])
     joblib.dump(tensile_model, paths["tensile_strength_mpa"])
     return paths
 
@@ -345,7 +456,7 @@ def compute_permutation_importance(
 ) -> pd.DataFrame:
     """Permutation feature importance on held-out GroupKFold test folds.
 
-    For each fold, fits the production pipeline (`build_mendeley_rf_pipeline`)
+    For each fold, fits the production model for `target_column`
     on that fold's training rows only, then measures importance by shuffling
     each raw input column (one composition element, or `processing_type` as
     a single column rather than its one-hot levels) on the fold's held-out
@@ -360,11 +471,9 @@ def compute_permutation_importance(
 
     per_fold_importances: list[pd.Series] = []
     for train_idx, test_idx in gkf.split(X, y, groups=groups):
-        X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-        y_train, y_test = y[train_idx], y[test_idx]
+        X_test, y_test = X.iloc[test_idx], y[test_idx]
 
-        pipeline = build_mendeley_rf_pipeline()
-        pipeline.fit(X_train, y_train)
+        pipeline = _fit_target_model(data.iloc[train_idx], target_column)
 
         result = permutation_importance(
             pipeline, X_test, y_test, n_repeats=n_repeats, random_state=random_state, scoring="r2"

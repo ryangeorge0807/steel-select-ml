@@ -20,6 +20,9 @@ from steelselect.ml.prediction import (
 from steelselect.ml.training import (
     MENDELEY_FEATURE_COLUMNS,
     MeanPerCategoryBaseline,
+    YieldRatioModel,
+    build_composition_grid,
+    compare_yield_approaches,
     compute_permutation_importance,
     composition_groups,
     evaluate_mendeley_feature_sets,
@@ -162,3 +165,24 @@ def test_train_save_load_and_predict_round_trip(tmp_path: Path) -> None:
     assert prediction["is_placeholder"] is False
     assert prediction["yield_strength_mpa"] > 0
     assert prediction["tensile_strength_mpa"] > 0
+    assert prediction["yield_strength_mpa"] <= prediction["tensile_strength_mpa"]
+
+
+def test_yield_never_exceeds_tensile_even_when_training_rows_do() -> None:
+    data = _synthetic_mendeley_data()
+    data["yield_strength_mpa"] = data["tensile_strength_mpa"] * 1.3  # forces the clip
+    model = train_mendeley_strength_model(data, "yield_strength_mpa")
+    grid = build_composition_grid(data)
+
+    assert isinstance(model, YieldRatioModel)
+    assert np.all(model.predict(grid) <= model.tensile_model.predict(grid))
+
+
+def test_compare_yield_approaches_reports_both_on_the_same_folds() -> None:
+    results, violations = compare_yield_approaches(_synthetic_mendeley_data())
+
+    names = {"separate_models", "ratio_times_tensile"}
+    assert {r.model_name for r in results} == names
+    assert len(results) == 5 * len(names)
+    ratio_rows = violations[violations["model_name"] == "ratio_times_tensile"]
+    assert (ratio_rows["percent_yield_above_tensile"] == 0).all()
