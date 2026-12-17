@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from steelselect.ml.coverage import silicon_coverage_warning
 from steelselect.ml.data import (
     MENDELEY_MODEL_ELEMENT_COLUMNS,
     PROCESSING_TYPE_CATEGORIES,
@@ -158,6 +159,12 @@ with predict_tab:
             "Input outside the training data range for: "
             f"{ranges_text}. Treat this prediction as an extrapolation."
         )
+
+    silicon_warning = silicon_coverage_warning(
+        training_data, composition["Si"], selected_processing_type
+    )
+    if silicon_warning:
+        st.warning(silicon_warning)
 
     st.header("Predicted strength")
     prediction = predict_mendeley_strength(models, composition, processing_type=selected_processing_type)

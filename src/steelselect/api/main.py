@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 import steelselect
 from steelselect.api.schemas import PhasesRequest, PredictRequest, RecommendRequest
+from steelselect.ml.coverage import silicon_coverage_warning
 from steelselect.ml.data import (
     PROCESSING_TYPE_COLUMN,
     PROCESSING_TYPE_DISPLAY_NAMES,
@@ -149,6 +150,18 @@ def create_app(
                     "message": f"No training data for '{PROCESSING_TYPE_DISPLAY_NAMES[route]}'.",
                 }
             )
+
+        silicon = composition["Si"]
+        if silicon > 0:
+            # A missing dataset must not block prediction, but say the check did not run.
+            try:
+                message = silicon_coverage_warning(read_data(), silicon, route)
+            except Exception:
+                message = "Si coverage could not be checked: the dataset could not be loaded."
+            if message:
+                warnings.append(
+                    {"field": "Si", "value": silicon, "min": None, "max": None, "message": message}
+                )
 
         return {
             "yield_strength_mpa": prediction["yield_strength_mpa"],

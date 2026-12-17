@@ -6,6 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from steelselect.api.main import create_app
+from steelselect.ml.data import (
+    add_processing_type_column,
+    filter_plain_carbon_or_low_alloy,
+    load_mendeley_steel_database,
+)
 from steelselect.ml.metadata import build_model_metadata, save_model_metadata
 from steelselect.ml.training import (
     compute_permutation_importance,
@@ -16,6 +21,7 @@ from steelselect.ml.training import (
 from test_mendeley_training import _synthetic_mendeley_data
 
 TARGETS = ["yield_strength_mpa", "tensile_strength_mpa"]
+DATA_PATH = Path(__file__).resolve().parents[1] / "data/raw/steel_database_labelled_clusters.xlsx"
 
 
 @pytest.fixture(scope="module")
@@ -52,6 +58,25 @@ def test_predict(client: TestClient) -> None:
     body["composition"]["C"] = 50
     warnings = client.post("/api/predict", json=body).json()["warnings"]
     assert "C" in [w["field"] for w in warnings]
+
+
+@pytest.mark.parametrize(
+    ("route", "silicon", "warns"),
+    [("hot_rolled", 0.25, True), ("hot_rolled", 0.0, False), ("normalized", 0.25, False)],
+)
+def test_predict_silicon_coverage_warning(
+    client: TestClient, route: str, silicon: float, warns: bool
+) -> None:
+    body = {"composition": {"C": 0.2, "Mn": 0.8, "Si": silicon}, "processing_type": route}
+    warnings = client.post("/api/predict", json=body).json()["warnings"]
+    messages = [w["message"] for w in warnings if w["field"] == "Si" and "training rows" in w["message"]]
+    assert bool(messages) is warns
+    if warns:
+        data = add_processing_type_column(
+            filter_plain_carbon_or_low_alloy(load_mendeley_steel_database(DATA_PATH))
+        )
+        rows = data[data["processing_type"] == route]
+        assert f"only {(rows['Si'] > 0).sum()} of {len(rows)} " in messages[0]
 
 
 @pytest.mark.parametrize(
