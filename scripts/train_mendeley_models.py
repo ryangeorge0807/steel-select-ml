@@ -10,6 +10,7 @@ from steelselect.ml.data import (
     filter_plain_carbon_or_low_alloy,
     load_mendeley_steel_database,
 )
+from steelselect.ml.metadata import build_model_metadata, save_model_metadata
 from steelselect.ml.training import (
     build_composition_grid,
     build_mendeley_rf_pipeline,
@@ -49,10 +50,12 @@ def main() -> None:
     data = add_processing_type_column(data)
     print(f"Training rows (plain-carbon + low-alloy): {len(data)}")
 
+    fold_results = {}
     importances = {}
     for target_column in ["yield_strength_mpa", "tensile_strength_mpa"]:
         print(f"\n=== {target_column}: GroupKFold(5) evaluation, no tuning ===")
         results = evaluate_mendeley_strength_models(data, target_column)
+        fold_results[target_column] = results
         summary = summarize_fold_metrics(results)
         print(summary.to_string(index=False))
 
@@ -68,6 +71,9 @@ def main() -> None:
     importance_paths = save_permutation_importance(
         importances["yield_strength_mpa"], importances["tensile_strength_mpa"]
     )
+    metadata_path = save_model_metadata(
+        build_model_metadata(data, fold_results, importances, RAW_DATA_PATH.name)
+    )
 
     print("\nSaved models:")
     for target_column, path in model_paths.items():
@@ -75,6 +81,7 @@ def main() -> None:
     print("\nSaved permutation importance:")
     for target_column, path in importance_paths.items():
         print(f"  {target_column}: {path}")
+    print(f"\nSaved model metadata: {metadata_path}")
 
 
 if __name__ == "__main__":

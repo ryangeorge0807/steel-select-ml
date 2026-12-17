@@ -324,6 +324,17 @@ Conclusions:
   can still be re-run for this comparison; they are no longer part of the
   production model or the UI.
 
+### Model metadata
+
+`scripts/train_mendeley_models.py` also writes `models/metadata.json`,
+read with `steelselect.ml.metadata.load_model_metadata()`. It holds
+`data_source`, `n_rows`, `n_unique_compositions` (over all reported
+elements, including P and S), `training_ranges` (min/max per model input
+element), `processing_types` (those present in the training data), and,
+per target, `metrics` (mean and standard deviation of MAE, RMSE and R2 for
+the production model over the GroupKFold folds) and
+`permutation_importance`.
+
 ### Demo limitations
 
 - **Handbook/nominal values, not lab measurements.** Composition is a
