@@ -56,6 +56,32 @@ It also serves `src/steelselect/web/` at `/` if that directory exists:
 python -m uvicorn steelselect.api.main:app --port 8000
 ```
 
+The web page (`index.html`, `app.js`, `layout.css`, `theme.css`) is plain
+HTML, CSS and JavaScript with no build step or CDN, so it works offline. Two
+open-licence fonts are bundled in `web/fonts/` (SIL OFL, licence files
+alongside): Big Shoulders for headings and Archivo for text and numbers. It opens on a full-screen landing section: the name, a one-line
+summary, a bar of steel that heats from grey to orange as the carbon slider
+rises (with a carbon scale under it), a "Start predicting" button, and dataset figures read from `/api/meta`.
+Below it are four tabs (Predict, Phase analysis, Recommend, Method and
+limitations).
+
+Every composition input (C, Mn, Si, Cr, Ni, Mo and the trace elements V, Cu,
+Al, N, Ti, Zr, Nb, B, Co) is a slider with a linked number box. The lighter part
+of each track is the training range from the metadata; the number box accepts
+values beyond the slider, and those still raise the out-of-range warning.
+Predictions update about 250 ms after a slider stops, and a newer request
+cancels an older one. Each slider is a real `<input type="range">`: arrow keys
+step, Shift+arrow steps ten times, and screen readers get the value through
+`aria-valuetext`. The processing route is a segmented button group. On the
+Phase analysis tab, carbon and temperature sliders move the Fe-C marker and the
+phase bars live.
+
+The palette is graphite with one ember-orange accent and steel blue-grey for
+labels. Inputs and route buttons sit in recessed slots, and the selected route
+is a raised steel button. The lab-testing notice and all warnings are dark cards with an amber
+edge. The thumb glow, easing, count-up and tile tilt are turned off when the
+system asks for reduced motion.
+
 The app covers composition + processing inputs, predicted yield/tensile
 strength, phase fractions, an Fe-C diagram, carbon equivalent, and a
 minimum-strength/maximum-carbon grade recommender — see "SteelSelect demo"
@@ -358,3 +384,7 @@ the production model over the GroupKFold folds) and
   selected processing type is `quenched_and_tempered` or `carburized`.
 - **The recommender only returns grades already in the historical data**; it
   does not synthesize new compositions.
+- **Silicon can distort predictions.** 72 of 73 hot-rolled training rows have
+  Si = 0 (possibly "not reported"; unproven). Hot rolled, C 0.2, Mn 0.8 gives
+  232 / 421 MPa (yield / tensile) at Si 0 and 445 / 796 at Si 0.25, above every
+  comparable data row. Both apps warn for this case, but the model is unchanged.
