@@ -25,3 +25,7 @@ models/*.pt
 models/*.pth
 models/*.h5
 models/*.keras
+models/*.csv
+models/metadata.json
+*.egg-info/
+build/

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SteelSelect: steel strength screening tool</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="layout.css">
+  <link rel="stylesheet" href="theme.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">Skip to the tool</a>
+
+  <header class="topbar">
+    <a class="wordmark" href="#top">SteelSelect</a>
+    <nav aria-label="Sections">
+      <div class="tabs" role="tablist" aria-label="Sections">
+        <a role="tab" id="tab-predict" href="#predict" aria-controls="predict" aria-selected="true">Predict</a>
+        <a role="tab" id="tab-phases" href="#phases" aria-controls="phases" aria-selected="false" tabindex="-1">Phase analysis</a>
+        <a role="tab" id="tab-recommend" href="#recommend" aria-controls="recommend" aria-selected="false" tabindex="-1">Recommend</a>
+        <a role="tab" id="tab-method" href="#method" aria-controls="method" aria-selected="false" tabindex="-1">Method and limitations</a>
+      </div>
+    </nav>
+  </header>
+
+  <section class="landing" id="top" aria-labelledby="hero-title">
+    <h1 id="hero-title">SteelSelect</h1>
+    <p class="tagline">Estimate the yield and tensile strength of plain-carbon and low-alloy steels from composition and processing route.</p>
+
+    <figure class="billet-figure">
+      <div class="billet" id="billet" aria-hidden="true"><span class="billet-scale"></span></div>
+      <div class="billet-gauge" id="billet-gauge" aria-hidden="true"><span class="gauge-mark"></span></div>
+      <figcaption>
+        <span class="billet-readout">Carbon <output id="billet-carbon" for="comp-C">0.20</output> wt%</span>
+        <span class="billet-note">The bar heats as carbon rises. It follows the carbon slider below.</span>
+      </figcaption>
+    </figure>
+
+    <a class="button cta" id="start" href="#predict">Start predicting</a>
+    <p class="hero-stats" id="hero-stats" hidden></p>
+    <p class="disclaimer" id="disclaimer">A screening tool, not a replacement for lab testing.</p>
+  </section>
+
+  <noscript><p class="error">This page needs JavaScript.</p></noscript>
+
+  <main id="main" tabindex="-1">
+    <div class="error" id="meta-error" role="alert" hidden>
+      <p id="meta-error-text"></p>
+      <button type="button" id="meta-retry">Retry</button>
+    </div>
+
+    <section id="predict" class="panel" role="tabpanel" aria-labelledby="tab-predict">
+      <h2 id="predict-heading">Predict strength</h2>
+      <div class="columns predict-columns">
+        <form id="predict-form" class="card" novalidate>
+          <fieldset class="composition">
+            <legend>Composition, wt%</legend>
+            <p class="form-note">Results update as you move a slider. The lighter part of each track is the range covered by the training data.</p>
+            <div class="sliders" id="main-sliders"></div>
+            <details id="trace-elements">
+              <summary>Trace elements (default 0)</summary>
+              <div class="sliders" id="trace-sliders"></div>
+            </details>
+          </fieldset>
+          <fieldset class="segmented" id="predict-route">
+            <legend>Processing route</legend>
+            <div class="segments" id="predict-route-options"></div>
+          </fieldset>
+          <button type="submit" id="predict-submit" disabled>Predict</button>
+        </form>
+
+        <div id="predict-output" class="card">
+          <p class="status" id="predict-status" role="status" aria-live="polite"></p>
+          <div class="error" id="predict-error" role="alert" hidden></div>
+          <div id="predict-result" hidden>
+            <div class="figures">
+              <div class="figure tile" data-tilt="6" data-target="yield_strength_mpa">
+                <div class="raised">
+                  <h3>Yield strength</h3>
+                  <p class="reading"><span class="value" id="yield-value"></span> <span class="unit">MPa</span></p>
+                </div>
+                <p class="typical-error"><span id="yield-error"></span> <span class="error-range" id="yield-range"></span></p>
+                <div class="range-bar" id="yield-bar" aria-hidden="true"><span class="range-band"></span><span class="range-mark"></span></div>
+                <p class="range-scale" aria-hidden="true"><span>0</span><span class="range-max"></span></p>
+              </div>
+              <div class="figure tile" data-tilt="6" data-target="tensile_strength_mpa">
+                <div class="raised">
+                  <h3>Tensile strength</h3>
+                  <p class="reading"><span class="value" id="tensile-value"></span> <span class="unit">MPa</span></p>
+                </div>
+                <p class="typical-error"><span id="tensile-error"></span> <span class="error-range" id="tensile-range"></span></p>
+                <div class="range-bar" id="tensile-bar" aria-hidden="true"><span class="range-band"></span><span class="range-mark"></span></div>
+                <p class="range-scale" aria-hidden="true"><span>0</span><span class="range-max"></span></p>
+              </div>
+            </div>
+            <p class="hint">Typical error is the mean absolute error on held-out compositions. The range is the prediction plus or minus that error. It is not a confidence limit.</p>
+            <div id="carbon-equivalent">
+              <h3>Carbon equivalent (IIW) <span class="value" id="ce-value"></span></h3>
+              <p id="ce-note"></p>
+              <p class="hint formula">CE = C + Mn/6 + (Cr + Mo + V)/5 + (Ni + Cu)/15</p>
+            </div>
+            <div class="warning" id="predict-warnings" role="alert" hidden>
+              <h3>Check these inputs</h3>
+              <ul id="predict-warning-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="phases" class="panel" role="tabpanel" aria-labelledby="tab-phases" hidden>
+      <h2 id="phases-heading">Phase analysis</h2>
+      <p>Slow-cooled equilibrium only, using straight-line Fe-Fe3C boundaries.</p>
+      <form id="phases-form" class="card">
+        <div class="sliders phase-sliders" id="phase-sliders"></div>
+        <fieldset class="segmented" id="phase-route">
+          <legend>Processing route</legend>
+          <div class="segments" id="phase-route-options"></div>
+        </fieldset>
+      </form>
+      <p class="status" id="phases-status" role="status" aria-live="polite"></p>
+      <div class="error" id="phases-error" role="alert" hidden></div>
+      <p class="warning" id="phases-warning" role="alert" hidden></p>
+      <div class="columns" id="phases-result" hidden>
+        <figure class="card">
+          <svg id="fec-diagram" viewBox="0 0 480 360" role="img" aria-labelledby="fec-title fec-desc">
+            <title id="fec-title">Simplified Fe-C phase diagram</title>
+            <desc id="fec-desc"></desc>
+          </svg>
+          <figcaption>A1, A3 and Acm boundaries; eutectoid at 0.76 wt% C and 727 &deg;C. The marker shows the selected carbon content and temperature.</figcaption>
+        </figure>
+        <div class="card">
+          <h3>Phases at the selected temperature</h3>
+          <table id="phase-table"><tbody></tbody></table>
+          <h3>Microconstituents after slow cooling</h3>
+          <table id="micro-table"><tbody></tbody></table>
+          <h3>Lever-rule working</h3>
+          <ol id="lever-working"></ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="recommend" class="panel" role="tabpanel" aria-labelledby="tab-recommend" hidden>
+      <h2 id="recommend-heading">Recommend a grade</h2>
+      <p id="recommend-note">These are existing grades from the dataset, not new alloys.</p>
+      <form id="recommend-form" class="card">
+        <div class="fields">
+        <div class="field">
+          <label for="rec-min-yield">Minimum yield strength, MPa</label>
+          <input id="rec-min-yield" type="number" min="0" step="any" value="350" required>
+        </div>
+        <div class="field">
+          <label for="rec-min-tensile">Minimum tensile strength, MPa</label>
+          <input id="rec-min-tensile" type="number" min="0" step="any" value="500" required>
+        </div>
+        <div class="field">
+          <label for="rec-max-carbon">Maximum carbon, wt% (optional)</label>
+          <input id="rec-max-carbon" type="number" min="0" step="any" >
+        </div>
+        <div class="field">
+          <label for="rec-max-ce">Maximum carbon equivalent (optional)</label>
+          <input id="rec-max-ce" type="number" min="0" step="any" >
+        </div>
+        <div class="field">
+          <label for="rec-limit">Number of results (1 to 100)</label>
+          <input id="rec-limit" type="number" min="1" max="100" step="1" value="10" required>
+        </div>
+        </div>
+        <fieldset id="rec-routes">
+          <legend>Allowed processing routes (none ticked means any)</legend>
+          <div class="checks" id="rec-route-list"></div>
+        </fieldset>
+        <button type="submit" id="recommend-submit">Find grades</button>
+      </form>
+      <p class="status" id="recommend-status" role="status" aria-live="polite"></p>
+      <div class="error" id="recommend-error" role="alert" hidden></div>
+      <p class="empty" id="recommend-empty">Set your minimum strengths and choose "Find grades" to see matching grades.</p>
+      <div class="table-scroll card" id="recommend-result" tabindex="0" role="region" aria-label="Matching grades" hidden>
+        <table id="recommend-table">
+          <caption>Lowest carbon equivalent first. One entry per grade and route. Composition in wt%, strength in MPa.</caption>
+          <thead><tr id="recommend-head"></tr></thead>
+          <tbody id="recommend-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="method" class="panel" role="tabpanel" aria-labelledby="tab-method" hidden>
+      <h2 id="method-heading">Method and limitations</h2>
+
+      <div class="method-grid">
+        <div class="card" id="dataset-credit">
+          <h3>Data</h3>
+          <p>Models and recommendations use the Mendeley Data dataset
+            <cite>A database of mechanical properties of steels</cite> (jmwb9ddd43) by Birbilis, Ghorbani and Zhao
+            (Deakin University / ANU), licensed
+            <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, filtered to plain-carbon and low-alloy steels.</p>
+          <p id="data-summary"></p>
+          <ul>
+            <li>Values are typical handbook values for a named grade and processing condition, not lab measurements on individual specimens.</li>
+            <li>Phosphorus and sulfur are not model inputs, so the predictions say nothing about their effects.</li>
+            <li>Phase fractions assume slow cooling. They do not describe martensite, bainite or a carburized case.</li>
+            <li>The recommender only returns grades already in the data.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>Model and validation</h3>
+          <p>Random forests predict tensile strength and the yield-to-tensile ratio (capped at 1). They are tested with 5-fold GroupKFold, grouped by identical composition, so one composition is never in both training and test data.</p>
+          <p class="status" id="method-status" role="status" aria-live="polite"></p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Model metrics">
+            <table id="metrics-table">
+              <caption>Mean &plusmn; standard deviation across the folds</caption>
+              <thead><tr><th scope="col">Target</th><th scope="col">MAE (MPa)</th><th scope="col">RMSE (MPa)</th><th scope="col">R&sup2;</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Feature importance</h3>
+        <p>Drop in held-out R&sup2; when a feature is shuffled; lines show one standard deviation across folds. Top 8 features.</p>
+        <div class="columns" id="importance-charts"></div>
+      </div>
+
+      <div class="card">
+        <h3>Data we rejected</h3>
+        <dl>
+          <dt>NIMS rows of SteelBench</dt>
+          <dd>No yield strength, no heat treatment recorded, and only 120 unique compositions.</dd>
+          <dt>Kaggle rows of SteelBench</dt>
+          <dd>The values look like handbook values, although they are labelled as measured.</dd>
+        </dl>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
