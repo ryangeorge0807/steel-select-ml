@@ -30,9 +30,8 @@ testing.
 
 The web page is served by a FastAPI backend and works offline. A Streamlit
 version (`app.py`) offers prediction, phase analysis and grade search. The
-original generic
-`predict_strength` interface from the project skeleton is still a
-placeholder; see "Placeholder behavior" below.
+original generic `predict_strength` interface from the project skeleton is
+still a placeholder; see "Placeholder behavior" below.
 
 ## Setup
 
