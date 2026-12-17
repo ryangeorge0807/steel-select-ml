@@ -1,14 +1,37 @@
 # SteelSelect
 
-SteelSelect is a Python web tool skeleton for predicting steel yield and
-tensile strength from alloy composition, exploring phase fractions in the
-iron-carbon (Fe-C) system, and recommending compositions.
+SteelSelect estimates the yield and tensile strength of plain-carbon and
+low-alloy steels from their composition and processing route. It is a
+screening tool for early material selection, not a replacement for lab
+testing.
 
-The project started as a skeleton; it now has a working demo (see
-"SteelSelect demo" below) scoped to plain-carbon/low-alloy steels from one
-dataset. The original generic `predict_strength` interface is still an
-unimplemented placeholder — see "Placeholder behavior" below for exactly
-what is and isn't real.
+![SteelSelect landing page](assets/landing.jpg)
+
+## What it does
+
+- **Predict strength.** Set the content of 15 alloying elements with sliders
+  and choose a processing route (annealed, normalized, hot rolled, quenched and
+  tempered, carburized or other). Random-forest models trained on 3125 handbook
+  records (308 compositions) return yield and tensile strength with their
+  typical error, plus the IIW carbon equivalent and a weldability note.
+  Results update as the sliders move.
+- **Flag unreliable inputs.** Warnings appear when a value is outside the
+  training range, or when a route has almost no silicon data.
+- **Phase analysis.** A simplified Fe-C diagram shows equilibrium phase
+  fractions and microconstituents for a chosen carbon content and
+  temperature, with the lever-rule working written out.
+- **Recommend a grade.** Search the dataset for existing grades that meet a
+  minimum yield and tensile strength, with optional limits on carbon and
+  carbon equivalent.
+- **Method and limitations.** Dataset credit, cross-validated model metrics
+  and feature importance.
+
+![Predict tab with composition sliders and predicted strengths](assets/predict.jpg)
+
+The web page is served by a FastAPI backend and works offline. A Streamlit
+version (`app.py`) offers prediction, phase analysis and grade search. The
+original generic `predict_strength` interface from the project skeleton is
+still a placeholder; see "Placeholder behavior" below.
 
 ## Setup
 
