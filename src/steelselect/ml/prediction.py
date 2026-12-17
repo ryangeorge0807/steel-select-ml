@@ -6,7 +6,7 @@ import joblib
 import pandas as pd
 from sklearn.pipeline import Pipeline
 
-from steelselect.ml.data import MENDELEY_COMPOSITION_COLUMNS, PROCESSING_TYPE_COLUMN
+from steelselect.ml.data import MENDELEY_MODEL_ELEMENT_COLUMNS, PROCESSING_TYPE_COLUMN
 from steelselect.ml.training import (
     MENDELEY_MODELS_DIR,
     MENDELEY_TENSILE_IMPORTANCE_FILENAME,
@@ -49,11 +49,13 @@ def predict_mendeley_strength(
 ) -> StrengthPrediction:
     """Predict yield and tensile strength for a composition and processing type.
 
+    Elements the models do not use (including P and S) are ignored.
+
     These are real model predictions (`is_placeholder=False`), trained on
     handbook-style typical values rather than individual lab measurements;
     callers should present them as such.
     """
-    row = {element: composition.get(element, 0.0) for element in MENDELEY_COMPOSITION_COLUMNS}
+    row = {element: composition.get(element, 0.0) for element in MENDELEY_MODEL_ELEMENT_COLUMNS}
     row[PROCESSING_TYPE_COLUMN] = processing_type
     features = pd.DataFrame([row])
 

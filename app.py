@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from steelselect.ml.data import (
-    MENDELEY_COMPOSITION_COLUMNS,
+    MENDELEY_MODEL_ELEMENT_COLUMNS,
     PROCESSING_TYPE_CATEGORIES,
     PROCESSING_TYPE_DISPLAY_NAMES,
     add_processing_type_column,
@@ -26,7 +26,7 @@ from steelselect.recommend.search import search_compositions
 
 RAW_DATA_PATH = Path("data/raw/steel_database_labelled_clusters.xlsx")
 PRIMARY_ELEMENTS = ["C", "Mn", "Si", "Cr", "Ni", "Mo"]
-TRACE_ELEMENTS = [c for c in MENDELEY_COMPOSITION_COLUMNS if c not in PRIMARY_ELEMENTS]
+TRACE_ELEMENTS = [c for c in MENDELEY_MODEL_ELEMENT_COLUMNS if c not in PRIMARY_ELEMENTS]
 
 # Processing routes whose actual microstructure the slow-cooled-equilibrium
 # lever rule does not describe (quenched/tempered martensite or bainite,
@@ -97,7 +97,7 @@ except FileNotFoundError:
 
 composition_ranges = {
     column: (float(training_data[column].min()), float(training_data[column].max()))
-    for column in MENDELEY_COMPOSITION_COLUMNS
+    for column in MENDELEY_MODEL_ELEMENT_COLUMNS
 }
 available_processing_types = [
     processing_type
@@ -123,6 +123,7 @@ with predict_tab:
         )
 
     with st.expander("Trace elements"):
+        st.caption("P and S are not inputs: the strength models do not use them.")
         trace_columns = st.columns(4)
         for index, element in enumerate(TRACE_ELEMENTS):
             # Default to 0 (not the dataset median) so a composition the
@@ -145,7 +146,7 @@ with predict_tab:
 
     out_of_range_elements = [
         element
-        for element in MENDELEY_COMPOSITION_COLUMNS
+        for element in MENDELEY_MODEL_ELEMENT_COLUMNS
         if not (composition_ranges[element][0] <= composition[element] <= composition_ranges[element][1])
     ]
     if out_of_range_elements:

@@ -1,4 +1,4 @@
-"""Compare composition-only, +cluster, and +processing-type feature sets.
+"""Compare feature sets: +cluster, +processing type, and with vs. without P and S.
 
 Usage: PYTHONPATH=src python scripts/compare_feature_sets.py
 
@@ -20,7 +20,11 @@ from steelselect.ml.data import (
     filter_plain_carbon_or_low_alloy,
     load_mendeley_steel_database,
 )
-from steelselect.ml.training import evaluate_mendeley_feature_sets, summarize_fold_metrics
+from steelselect.ml.training import (
+    evaluate_mendeley_element_exclusion,
+    evaluate_mendeley_feature_sets,
+    summarize_fold_metrics,
+)
 
 RAW_DATA_PATH = Path("data/raw/steel_database_labelled_clusters.xlsx")
 SAMPLES_PER_TYPE = 4
@@ -91,6 +95,10 @@ def main() -> None:
         results = evaluate_mendeley_feature_sets(data, target_column)
         summary = summarize_fold_metrics(results)
         print(summary.to_string(index=False))
+
+        print(f"\n=== {target_column}: production model with vs. without P and S ===")
+        results = evaluate_mendeley_element_exclusion(data, target_column)
+        print(summarize_fold_metrics(results).to_string(index=False))
 
 
 if __name__ == "__main__":

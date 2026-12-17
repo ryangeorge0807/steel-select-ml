@@ -28,6 +28,13 @@ MENDELEY_COMPOSITION_COLUMNS = [
     "N", "Ti", "S", "Zr", "P", "Nb", "B", "Co",
 ]
 
+# Model inputs. P and S are left out: the forests learned a large negative
+# effect of P on tensile strength that contradicts metallurgy, and dropping
+# both costs little R2 (see README "Model without P and S").
+MENDELEY_MODEL_ELEMENT_COLUMNS = [
+    element for element in MENDELEY_COMPOSITION_COLUMNS if element not in ("P", "S")
+]
+
 # Classic alloying additions used to tell plain-carbon and low-alloy steels
 # apart from stainless/high-alloy/superalloy grades. Mn, Si, Cu, Al, P, S, N
 # are treated as common/residual elements present in ordinary steel, per the

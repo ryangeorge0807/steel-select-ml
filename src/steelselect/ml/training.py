@@ -19,6 +19,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 from steelselect.ml.data import (
     MENDELEY_COMPOSITION_COLUMNS,
+    MENDELEY_MODEL_ELEMENT_COLUMNS,
     PROCESSING_TYPE_CATEGORIES,
     PROCESSING_TYPE_COLUMN,
     filter_nims_source,
@@ -125,7 +126,7 @@ def summarize_fold_metrics(results: list[FoldMetrics]) -> pd.DataFrame:
 # processing_type matched or beat cluster_number with lower fold variance).
 MENDELEY_CLUSTER_COLUMN = "cluster_number"
 MENDELEY_CLUSTER_CATEGORIES = list(range(12))
-MENDELEY_FEATURE_COLUMNS = MENDELEY_COMPOSITION_COLUMNS + [PROCESSING_TYPE_COLUMN]
+MENDELEY_FEATURE_COLUMNS = MENDELEY_MODEL_ELEMENT_COLUMNS + [PROCESSING_TYPE_COLUMN]
 MENDELEY_YIELD_TARGET_COLUMN = "yield_strength_mpa"
 MENDELEY_TENSILE_TARGET_COLUMN = "tensile_strength_mpa"
 MENDELEY_MODELS_DIR = Path("models")
@@ -164,16 +165,18 @@ class MeanPerCategoryBaseline(BaseEstimator, RegressorMixin):
         )
 
 
-def build_mendeley_rf_pipeline() -> Pipeline:
+def build_mendeley_rf_pipeline(
+    composition_columns: list[str] = MENDELEY_MODEL_ELEMENT_COLUMNS,
+) -> Pipeline:
     """Build an untuned random forest pipeline over composition + processing type.
 
-    Composition columns pass through as-is; `processing_type` is one-hot
+    `composition_columns` pass through as-is; `processing_type` is one-hot
     encoded over its fixed set of 6 categories so the encoding is identical
     regardless of which types appear in a given fold.
     """
     preprocessor = ColumnTransformer(
         transformers=[
-            ("composition", "passthrough", MENDELEY_COMPOSITION_COLUMNS),
+            ("composition", "passthrough", composition_columns),
             (
                 "processing_type",
                 OneHotEncoder(
@@ -282,7 +285,7 @@ def build_composition_grid(data: pd.DataFrame) -> pd.DataFrame:
     Other elements are fixed at the app's input defaults: Mn, Si, Cr, Ni and
     Mo at their medians in `data`, every remaining element at 0.
     """
-    base = {element: 0.0 for element in MENDELEY_COMPOSITION_COLUMNS}
+    base = {element: 0.0 for element in MENDELEY_MODEL_ELEMENT_COLUMNS}
     for element in MENDELEY_PRIMARY_ELEMENTS:
         base[element] = float(data[element].median())
     return pd.DataFrame(
@@ -303,7 +306,7 @@ def evaluate_mendeley_strength_models(
 
     `data` must already have a `processing_type` column (see
     `steelselect.ml.data.add_processing_type_column`). Inputs are
-    composition (all reported elements except Fe) plus `processing_type`
+    composition (all reported elements except Fe, P and S) plus `processing_type`
     treated as categorical. GroupKFold groups rows by identical composition
     so that rows sharing a composition never split across train and test.
     No hyperparameter tuning is performed. For yield strength the random
@@ -420,6 +423,48 @@ def evaluate_mendeley_feature_sets(
     return results
 
 
+def evaluate_mendeley_element_exclusion(
+    data: pd.DataFrame,
+    target_column: str,
+    n_splits: int = N_GROUP_KFOLD_SPLITS,
+) -> list[FoldMetrics]:
+    """Compare the production forest with and without P and S as inputs.
+
+    Both variants use the same folds, grouped by the full composition
+    (including P and S). Yield uses the ratio x tensile model.
+    """
+    y = data[target_column].to_numpy()
+    groups = composition_groups(data, MENDELEY_COMPOSITION_COLUMNS)
+    folds = list(GroupKFold(n_splits=n_splits).split(data, y, groups=groups))
+    variants = {
+        "with_p_s": MENDELEY_COMPOSITION_COLUMNS,
+        "without_p_s": MENDELEY_MODEL_ELEMENT_COLUMNS,
+    }
+
+    results: list[FoldMetrics] = []
+    for name, columns in variants.items():
+        X = data[columns + [PROCESSING_TYPE_COLUMN]]
+        for fold, (train_idx, test_idx) in enumerate(folds):
+            X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+            tensile_train = data[MENDELEY_TENSILE_TARGET_COLUMN].to_numpy()[train_idx]
+            model = build_mendeley_rf_pipeline(columns).fit(X_train, tensile_train)
+            if target_column == MENDELEY_YIELD_TARGET_COLUMN:
+                ratio = build_mendeley_rf_pipeline(columns).fit(X_train, y[train_idx] / tensile_train)
+                model = YieldRatioModel(ratio, model)
+            prediction = model.predict(X_test)
+            results.append(
+                FoldMetrics(
+                    fold=fold,
+                    model_name=name,
+                    n_test=len(test_idx),
+                    mae=mean_absolute_error(y[test_idx], prediction),
+                    rmse=mean_squared_error(y[test_idx], prediction) ** 0.5,
+                    r2=r2_score(y[test_idx], prediction),
+                )
+            )
+    return results
+
+
 def train_mendeley_strength_model(
     data: pd.DataFrame, target_column: str
 ) -> Pipeline | YieldRatioModel:
@@ -458,7 +503,7 @@ def compute_permutation_importance(
 
     For each fold, fits the production model for `target_column`
     on that fold's training rows only, then measures importance by shuffling
-    each raw input column (one composition element, or `processing_type` as
+    each raw input column (one model input element, or `processing_type` as
     a single column rather than its one-hot levels) on the fold's held-out
     test rows and recording the drop in R2 -- never on training data, so the
     result reflects generalization rather than in-sample fit. Importances

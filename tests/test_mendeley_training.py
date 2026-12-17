@@ -9,6 +9,7 @@ from sklearn.model_selection import GroupKFold
 
 from steelselect.ml.data import (
     MENDELEY_COMPOSITION_COLUMNS,
+    MENDELEY_MODEL_ELEMENT_COLUMNS,
     PROCESSING_TYPE_CATEGORIES,
     add_processing_type_column,
 )
@@ -25,6 +26,7 @@ from steelselect.ml.training import (
     compare_yield_approaches,
     compute_permutation_importance,
     composition_groups,
+    evaluate_mendeley_element_exclusion,
     evaluate_mendeley_feature_sets,
     evaluate_mendeley_strength_models,
     save_mendeley_models,
@@ -186,3 +188,36 @@ def test_compare_yield_approaches_reports_both_on_the_same_folds() -> None:
     assert len(results) == 5 * len(names)
     ratio_rows = violations[violations["model_name"] == "ratio_times_tensile"]
     assert (ratio_rows["percent_yield_above_tensile"] == 0).all()
+
+
+@pytest.mark.parametrize("target", ["yield_strength_mpa", "tensile_strength_mpa"])
+def test_element_exclusion_comparison_uses_the_same_folds(target: str) -> None:
+    results = evaluate_mendeley_element_exclusion(_synthetic_mendeley_data(), target)
+
+    folds = {
+        name: [(r.fold, r.n_test) for r in results if r.model_name == name]
+        for name in ("with_p_s", "without_p_s")
+    }
+    assert len(folds["with_p_s"]) == 5
+    assert folds["with_p_s"] == folds["without_p_s"]
+
+
+def test_p_and_s_do_not_affect_predictions(tmp_path: Path) -> None:
+    data = _synthetic_mendeley_data()
+    rng = np.random.default_rng(1)
+    data["P"] = rng.uniform(0.0, 0.1, len(data))
+    data["S"] = rng.uniform(0.0, 0.1, len(data))
+    save_mendeley_models(
+        train_mendeley_strength_model(data, "yield_strength_mpa"),
+        train_mendeley_strength_model(data, "tensile_strength_mpa"),
+        models_dir=tmp_path,
+    )
+    models = load_mendeley_models(models_dir=tmp_path)
+
+    low = predict_mendeley_strength(models, {"C": 0.4, "P": 0.02, "S": 0.02}, "annealed")
+    high = predict_mendeley_strength(models, {"C": 0.4, "P": 0.04, "S": 0.05}, "annealed")
+
+    assert "P" not in MENDELEY_MODEL_ELEMENT_COLUMNS
+    assert "S" not in MENDELEY_MODEL_ELEMENT_COLUMNS
+    assert low == high
+
