@@ -15,6 +15,9 @@ dependencies = [
     "pandas",
     "scikit-learn",
     "streamlit",
+    "fastapi",
+    "uvicorn",
+    "httpx",
 ]
 
 [project.optional-dependencies]

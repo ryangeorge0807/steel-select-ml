@@ -48,6 +48,14 @@ python scripts/train_mendeley_models.py
 streamlit run app.py
 ```
 
+The HTTP API (`/api/meta`, `/api/predict`, `/api/phases`, `/api/recommend`,
+`/api/importance`; interactive docs at `/docs`) uses the same trained models.
+It also serves `src/steelselect/web/` at `/` if that directory exists:
+
+```shell
+python -m uvicorn steelselect.api.main:app --port 8000
+```
+
 The app covers composition + processing inputs, predicted yield/tensile
 strength, phase fractions, an Fe-C diagram, carbon equivalent, and a
 minimum-strength/maximum-carbon grade recommender — see "SteelSelect demo"

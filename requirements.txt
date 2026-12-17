@@ -5,3 +5,6 @@ pandas
 pytest
 scikit-learn
 streamlit
+fastapi
+uvicorn
+httpx
