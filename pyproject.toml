@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "steelselect"
+version = "0.1.0"
+description = "Steel strength prediction, Fe-C phase analysis and grade recommendation"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "joblib",
+    "matplotlib",
+    "openpyxl",
+    "pandas",
+    "scikit-learn",
+    "streamlit",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# Ship non-Python web assets placed under src/steelselect/web/.
+[tool.setuptools.package-data]
+steelselect = ["web/**/*"]

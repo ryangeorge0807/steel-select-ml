@@ -12,43 +12,39 @@ what is and isn't real.
 
 ## Setup
 
-Use Python 3.10 or later. From the repository root, create and activate a
-virtual environment:
+Use Python 3.10 or later. Run every command from the repository root.
+The `pip install -e .` step installs the `steelselect` package from `src/`;
+without it the training script and the app fail with
+`No module named steelselect`.
 
-```shell
+Windows (PowerShell):
+
+```powershell
 python -m venv .venv
-```
-
-On Windows, activate it with:
-
-```shell
-.venv\Scripts\activate
-```
-
-On macOS or Linux, activate it with:
-
-```shell
-source .venv/bin/activate
-```
-
-Install the project dependencies:
-
-```shell
+.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python -m pip install -e .
+```
+
+In Command Prompt, activate with `.venv\Scripts\activate.bat` instead.
+
+Linux or macOS:
+
+```shell
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install -e .
 ```
 
 ## Run the application
 
 The app needs the trained Mendeley models on disk first (they are gitignored
-under `models/`, so run this once per clone/checkout):
+under `models/`, so run this once per clone/checkout). With the virtual
+environment active, the commands are the same on Windows and Linux:
 
 ```shell
 python scripts/train_mendeley_models.py
-```
-
-Then start the Streamlit app from the repository root:
-
-```shell
 streamlit run app.py
 ```
 

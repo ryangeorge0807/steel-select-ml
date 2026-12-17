@@ -26,3 +26,5 @@ models/*.pth
 models/*.h5
 models/*.keras
 models/*.csv
+*.egg-info/
+build/
